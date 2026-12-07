@@ -57,7 +57,7 @@ namespace TrayKit
 
         public override void Tick(int sec)
         {
-            if (S("Mode", "full") == "auto" && sec % 2 == 0) Scan();
+            if (S("Mode", "full") != "full" && sec % 2 == 0) Scan();
             if (sec % 2 == 0 || dirty) Apply(false);
         }
 
@@ -176,13 +176,25 @@ namespace TrayKit
                     int cw = Math.Min(w - side * 2, (int)(I("Width", 900, 200, 8000) * scale));
                     var center = Rectangle.FromLTRB((w - cw) / 2, vert, (w + cw) / 2, ht - vert);
                     islands.Add(center);
+                    // Трей: старое окно TrayNotifyWnd, а если его нет (новые сборки Windows 11) —
+                    // самая правая группа кнопок, найденная через UI Automation.
+                    Rectangle? trayRect = null;
                     IntPtr tray = FindWindowEx(h, IntPtr.Zero, "TrayNotifyWnd", null);
                     RECT tr;
-                    if (tray != IntPtr.Zero && GetWindowRect(tray, out tr) && tr.Right > tr.Left)
+                    if (tray != IntPtr.Zero && GetWindowRect(tray, out tr) && tr.Right > tr.Left && tr.Right - r.Left > w / 2)
+                        trayRect = Rectangle.FromLTRB(tr.Left - r.Left, 0, tr.Right - r.Left, ht);
+                    else
                     {
-                        var t = Rectangle.FromLTRB(tr.Left - r.Left - pad, vert, Math.Min(w - side, tr.Right - r.Left + pad), ht - vert);
+                        List<Rectangle> g;
+                        lock (gate) groups.TryGetValue(h, out g);
+                        if (g != null && g.Count > 0 && g[g.Count - 1].Left > w / 2) trayRect = g[g.Count - 1];
+                    }
+                    if (trayRect.HasValue)
+                    {
+                        var t = Rectangle.FromLTRB(trayRect.Value.Left - pad, vert, Math.Min(w - Math.Min(side, (int)(4 * scale)), trayRect.Value.Right + pad), ht - vert);
                         if (t.Left <= center.Right) islands[0] = Rectangle.Union(center, t); else islands.Add(t);
                     }
+                    else islands[0] = Rectangle.Union(center, Rectangle.FromLTRB(center.Left, vert, w - (int)(4 * scale), ht - vert));   // трей не найден — не обрезаем его
                 }
                 else
                 {
@@ -244,7 +256,7 @@ namespace TrayKit
                     for (int i = 0; i < Modes.Length; i++)
                     {
                         string m = Modes[i];
-                        pg.Item(ModeNames[i], () => { Cfg.Set(K("Mode"), m); Cfg.Save(); applied.Clear(); if (m == "auto") Scan(); if (Running) Apply(true); }, md == m);
+                        pg.Item(ModeNames[i], () => { Cfg.Set(K("Mode"), m); Cfg.Save(); applied.Clear(); if (m != "full") Scan(); if (Running) Apply(true); }, md == m);
                     }
                     int sw = Screen.PrimaryScreen.Bounds.Width;
                     if (md == "fixed") pg.Slider("", "Ширина центральной части, px", 300, Math.Max(400, sw), I("Width", 900, 200, 8000), v => Live("Width", v));
@@ -265,7 +277,7 @@ namespace TrayKit
             p.Int(K("Radius"), "Радиус углов, px", 0, 40, 12);
             p.Int(K("Vertical"), "Отступ сверху и снизу, px", 0, 40, 6);
             p.Bool(K("AllMonitors"), "На всех мониторах", true);
-            p.Note("Длину удобнее подбирать в панели TrayKit: плитка «Панель задач» → ползунки, изменения видны сразу. В режиме «островки» кнопки находятся автоматически раз в 2 секунды. Прозрачность фона так сделать нельзя — для неё используйте TranslucentTB или Windhawk, а форму меняйте только в одной программе.");
+            p.Note("Отступы в режиме «во всю ширину» обрезают края панели: при большом отступе справа скрываются часы и трей — для короткой панели используйте режимы «заданной ширины + трей» или «островки». Длину удобнее подбирать в панели TrayKit: плитка «Панель задач» → ползунки, изменения видны сразу. В режиме «островки» кнопки находятся автоматически раз в 2 секунды. Прозрачность фона так сделать нельзя — для неё используйте TranslucentTB или Windhawk, а форму меняйте только в одной программе.");
         }
     }
 }
