@@ -1,0 +1,240 @@
+// Приложение: общий таймер, меню, запуск и остановка модулей.
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Reflection;
+using System.Windows.Forms;
+using Microsoft.Win32;
+
+[assembly: AssemblyTitle("TrayKit")]
+[assembly: AssemblyVersion("1.0.0.0")]
+
+namespace TrayKit
+{
+    static class App
+    {
+        public static ContextMenuStrip Menu;
+        public static MsgWindow Msg;
+        public static int StyleVersion;
+        public static List<Module> Modules;
+        static TrayApp ctx;
+
+        public static void ShowMenu(NotifyIcon ni)
+        {
+            try
+            {
+                typeof(NotifyIcon).GetMethod("ShowContextMenu", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(ni, null);
+            }
+            catch { }
+        }
+
+        public static void OpenSettings(string moduleId) { ctx.ShowSettings(moduleId); }
+        public static void Reload() { ctx.Reload(); }
+        public static void Init(TrayApp c) { ctx = c; }
+
+        public static T Get<T>() where T : Module
+        {
+            foreach (var m in Modules) { var t = m as T; if (t != null) return t; }
+            return null;
+        }
+    }
+
+    class TrayApp : ApplicationContext
+    {
+        readonly Timer timer = new Timer { Interval = 1000 };
+        readonly TrayIcon fallback;
+        int sec;
+        SettingsForm openForm;
+
+        public TrayApp()
+        {
+            App.Init(this);
+            App.Msg = new MsgWindow();
+            App.Menu = new ContextMenuStrip();
+            Ui.Style(App.Menu);
+            App.Menu.Opening += (o, e) => { e.Cancel = false; BuildMenu(); };
+
+            // Порядок важен: Windows запоминает место иконки в трее по её номеру,
+            // поэтому все иконки создаются сразу и всегда в одном порядке.
+            App.Modules = new List<Module>
+            {
+                new TempModule(),
+                new LoadModule(),
+                new NetModule(),
+                new BatteryModule(),
+                new OmenModule(),
+                new KeyboardModule(),
+                new AudioModule(),
+                new LocksModule(),
+                new AwakeModule(),
+                new ToolsModule(),
+                new ScreenModule(),
+                new DiskModule(),
+                new ClipModule(),
+                new TaskbarModule(),
+            };
+            fallback = new TrayIcon();
+
+            SystemEvents.PowerModeChanged += OnPower;
+            SystemEvents.DisplaySettingsChanged += OnDisplay;
+            App.Msg.Message += OnMessage;
+
+            timer.Tick += (o, e) => Tick();
+            Reload();
+            timer.Start();
+
+            // Запись о новой иконке Windows создаёт только после её появления — закрепляем повторно.
+            var promote = new Timer { Interval = 5000 };
+            promote.Tick += (o, e) => { promote.Stop(); promote.Dispose(); Autostart.PromoteTrayIcons(); };
+            promote.Start();
+        }
+
+        public void Reload()
+        {
+            App.StyleVersion++;
+            Ui.Style(App.Menu);
+            foreach (var m in App.Modules)
+                if (!m.Enabled)
+                    try { m.DoStop(); } catch (Exception ex) { Log.Write(m.Id + ".Stop", ex); }
+
+            HwNeeds needs = HwNeeds.None;
+            foreach (var m in App.Modules) if (m.Enabled) needs |= m.Needs;
+            Hw.Configure(needs);
+
+            foreach (var m in App.Modules)
+                if (m.Enabled)
+                    try { m.DoRestart(); } catch (Exception ex) { Log.Write(m.Id + ".Start", ex); }
+            Tick();
+        }
+
+        void Tick()
+        {
+            sec++;
+            Hw.NextTick();
+            foreach (var m in App.Modules)
+                if (m.Running)
+                    try { m.Tick(sec); } catch (Exception ex) { Log.Write(m.Id + ".Tick", ex); }
+            UpdateFallback();
+        }
+
+        // Если ни один модуль не показывает иконку, нужна хотя бы одна — чтобы было где открыть меню.
+        void UpdateFallback()
+        {
+            bool any = false;
+            foreach (var m in App.Modules) if (m.Running && m.HasVisibleIcon) { any = true; break; }
+            if (any) fallback.Visible = false;
+            else fallback.Set("TK", Color.FromArgb(0x4F, 0xC3, 0xF7), "TrayKit");
+        }
+
+        void BuildMenu()
+        {
+            var items = App.Menu.Items;
+            while (items.Count > 0) items[0].Dispose();   // Dispose убирает пункт из меню и освобождает картинки
+            foreach (var m in App.Modules)
+            {
+                if (!m.Running) continue;
+                int before = items.Count;
+                try { m.Menu(items); } catch (Exception ex) { Log.Write(m.Id + ".Menu", ex); }
+                if (items.Count > before && !(items[items.Count - 1] is ToolStripSeparator))
+                    items.Add(new ToolStripSeparator());
+            }
+            items.Add(Ui.Item("Настройки…", () => ShowSettings(null)));
+            items.Add(Ui.Item("Выход", () => ExitThread()));
+            foreach (ToolStripItem it in items)
+            {
+                var mi = it as ToolStripMenuItem;
+                if (mi != null && mi.HasDropDownItems) Ui.Style(mi.DropDown);
+            }
+        }
+
+        public void ShowSettings(string moduleId)
+        {
+            if (openForm != null) { openForm.Activate(); return; }
+            try
+            {
+                using (openForm = new SettingsForm(App.Modules, moduleId))
+                {
+                    var r = openForm.ShowDialog();
+                    openForm = null;
+                    // Автозапуск включён, а работаем не из постоянной папки — переезжаем.
+                    if (r == DialogResult.OK && !Autostart.RunningFromInstallDir && Autostart.Enabled)
+                    {
+                        Program.Relaunch = true;
+                        ExitThread();
+                    }
+                }
+            }
+            finally { openForm = null; }
+        }
+
+        void OnPower(object o, PowerModeChangedEventArgs e)
+        {
+            if (e.Mode == PowerModes.Resume) { foreach (var m in App.Modules) if (m.Running) Safe(m, () => m.OnDisplayChanged()); }
+            if (e.Mode != PowerModes.StatusChange && e.Mode != PowerModes.Resume) return;
+            bool ac = Native.OnAc;
+            foreach (var m in App.Modules) if (m.Running) Safe(m, () => m.OnPowerChanged(ac));
+        }
+
+        void OnDisplay(object o, EventArgs e)
+        {
+            App.StyleVersion++;   // при смене DPI иконки нужно перерисовать
+            foreach (var m in App.Modules) if (m.Running) Safe(m, () => m.OnDisplayChanged());
+        }
+
+        void OnMessage(ref Message m)
+        {
+            if (m.Msg == MsgWindow.WM_TASKBARCREATED)
+                foreach (var mod in App.Modules) if (mod.Running) Safe(mod, () => mod.OnDisplayChanged());
+        }
+
+        static void Safe(Module m, Action a)
+        {
+            try { a(); } catch (Exception ex) { Log.Write(m.Id, ex); }
+        }
+
+        protected override void ExitThreadCore()
+        {
+            timer.Stop();
+            SystemEvents.PowerModeChanged -= OnPower;
+            SystemEvents.DisplaySettingsChanged -= OnDisplay;
+            foreach (var m in App.Modules)
+                try { m.DoStop(); } catch { }
+            foreach (var m in App.Modules)
+                try { m.Dispose(); } catch { }
+            fallback.Dispose();
+            Hw.Close();
+            App.Msg.Dispose();
+            base.ExitThreadCore();
+        }
+    }
+
+    static class Program
+    {
+        public static bool Relaunch;
+
+        [STAThread]
+        static void Main()
+        {
+            bool created;
+            using (var mtx = new System.Threading.Mutex(true, "TrayKit_SingleInstance", out created))
+            {
+                if (!created) return;
+                try { Native.SetProcessDPIAware(); } catch { }
+                Application.EnableVisualStyles();
+                Application.SetCompatibleTextRenderingDefault(false);
+                Application.ThreadException += (o, e) => Log.Write("UI", e.Exception);
+                Cfg.Load();
+                Relaunch = Autostart.RelaunchFromInstallDir();
+                if (!Relaunch)
+                {
+                    Autostart.PromoteTrayIcons();
+                    Application.Run(new TrayApp());
+                }
+                mtx.ReleaseMutex();
+            }
+            if (Relaunch)
+                try { Process.Start(Autostart.InstalledExe); } catch { }
+        }
+    }
+}

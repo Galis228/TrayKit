@@ -1,0 +1,3 @@
+*.exe
+!TrayKit.exe.config
+lib/
