@@ -34,14 +34,14 @@ namespace TrayKit
         class Preset { public string Name, Glyph, Bg; public int Transp, Width, Radius, Edge; }
         static readonly Preset[] Presets =
         {
-            new Preset { Name = "Плавающая", Glyph = "\uE737", Bg = "blur", Transp = 0, Width = 98, Radius = 12, Edge = 4 },
-            new Preset { Name = "Док по центру", Glyph = "\uE8A0", Bg = "blur", Transp = 0, Width = 60, Radius = 22, Edge = 4 },
+            new Preset { Name = "Плавающая", Glyph = "\uE737", Bg = "blur", Transp = 50, Width = 98, Radius = 12, Edge = 4 },
+            new Preset { Name = "Док по центру", Glyph = "\uE8A0", Bg = "blur", Transp = 50, Width = 60, Radius = 22, Edge = 4 },
             new Preset { Name = "Стекло", Glyph = "\uE790", Bg = "color", Transp = 60, Width = 100, Radius = 0, Edge = 0 },
             new Preset { Name = "Прозрачная", Glyph = "\uE7B3", Bg = "none", Transp = 100, Width = 100, Radius = 0, Edge = 0 },
         };
 
         string Bg { get { string v = S("Bg", ""); return Array.IndexOf(Bgs, v) >= 0 ? v : "blur"; } }
-        int Transp { get { return I("Transp", 0, 0, 100); } }
+        int Transp { get { return I("Transp", 50, 0, 100); } }
         int WidthPct { get { return I("Width", 98, 30, 100); } }
         int Radius { get { return I("Radius", 12, 0, 30); } }
         int Edge { get { return I("Edge", 4, 0, 16); } }
@@ -149,7 +149,9 @@ namespace TrayKit
                 sb.AppendLine("[Style]");
                 sb.AppendLine("Enabled=" + (on ? 1 : 0));
                 sb.AppendLine("Mode=" + (bg == "color" ? "tint" : bg == "none" ? "clear" : "acrylic"));
-                sb.AppendLine("Color=" + string.Format("#{0:X2}{1:X2}{2:X2}{3:X2}", opaque * 255 / 100, c.R, c.G, c.B));
+                // При размытии цвет — лишь оттенок поверх него: даже при 0 % прозрачности размытие слегка видно.
+                int alpha = (bg == "blur" ? opaque * 80 / 100 : opaque) * 255 / 100;
+                sb.AppendLine("Color=" + string.Format("#{0:X2}{1:X2}{2:X2}{3:X2}", alpha, c.R, c.G, c.B));
                 sb.AppendLine("Opacity=" + opaque);
                 sb.AppendLine("Radius=" + Radius);
                 sb.AppendLine("MarginX=" + SideMargin(WidthPct));
@@ -370,7 +372,7 @@ namespace TrayKit
             bool mv = B("MoveIcons", true), hs = B("HideStroke", true);
             pg.Item("Кнопки и трей сужаются вместе с фоном", () => SetOpt("MoveIcons", !mv), mv, "\uE8AB");
             pg.Item("Убрать светлую линию сверху", () => SetOpt("HideStroke", !hs), hs, "\uE738");
-            pg.Item("Цвет фона…", () => App.OpenSettings(Id), false, "\uE790").CloseAfter = true;
+            pg.Item("Цвет фона и оттенка…", () => App.OpenSettings(Id), false, "\uE790").CloseAfter = true;
             pg.Item("Сбросить настройки", () =>
             {
                 foreach (var k in new[] { "Bg", "Transp", "Width", "Radius", "Edge", "Tint", "MoveIcons", "HideStroke" }) Cfg.Remove(K(k));
@@ -385,8 +387,8 @@ namespace TrayKit
         public override void Settings(Page p)
         {
             p.Choice(K("Bg"), "Фон", Bgs, BgNames, "blur");
-            p.Int(K("Transp"), "Прозрачность фона, %", 0, 100, 0);
-            p.Color(K("Tint"), "Цвет фона (для «Цвет»)", Color.FromArgb(32, 32, 32));
+            p.Int(K("Transp"), "Прозрачность фона, %", 0, 100, 50);
+            p.Color(K("Tint"), "Цвет фона (и оттенок размытия)", Color.FromArgb(32, 32, 32));
             p.Int(K("Width"), "Ширина панели, % экрана", 30, 100, 98);
             p.Int(K("Radius"), "Скругление углов", 0, 30, 12);
             p.Int(K("Edge"), "Отступ от края экрана", 0, 16, 4);

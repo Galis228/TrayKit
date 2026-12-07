@@ -11,7 +11,7 @@
 // переподписывается, получает дерево заново и применяет новые значения (или снимает свои).
 //
 // Сборка (mingw-w64):  x86_64-w64-mingw32-g++ -std=c++17 -O2 -shared -static -s
-//                      -o TrayKitTap.dll TrayKitTap.cpp TrayKitTap.def -lole32 -loleaut32 -luuid
+//                      -o TrayKitTap.dll TrayKitTap.cpp TrayKitTap.def -lole32 -loleaut32 -luuid -lgdi32 -luser32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <ocidl.h>
@@ -250,7 +250,7 @@ static void Apply(InstanceHandle h, int kind, const Style& s)
     if (kind != 1) return;
     if (s.mode == L"clear") Set(h, L"Fill", T_BRUSH, L"#00000000");
     else if (s.mode == L"tint") Set(h, L"Fill", T_BRUSH, s.color);
-    else if (s.opacity < 100) Set(h, L"Opacity", T_DOUBLE, Num(s.opacity / 100.0));
+    else Set(h, L"Fill", T_BRUSH, s.color);   // размытие делает окно (ApplyWindows), сверху — лёгкий оттенок
 }
 
 // Трей (часы, значки) — отдельный элемент справа. Если он лежит внутри сетки панели, сдвигать его не нужно:
@@ -328,19 +328,88 @@ public:
 };
 static Watcher g_watcher;
 
+// ------------------------------------------------------------------ размытие окна панели
+// Фон панели в XAML — обычная заливка, размыть то, что под панелью, она не может. Поэтому, как TranslucentTB
+// и RoundedTB, включаем размытие самому окну (SetWindowCompositionAttribute), а форму окна обрезаем
+// по скруглённому прямоугольнику фона — за его краями виден рабочий стол без размытия.
+struct AccentPolicy { int state, flags; DWORD color; int anim; };
+struct WinCompAttr { int attr; void* data; SIZE_T size; };
+typedef BOOL(WINAPI* SWCA)(HWND, WinCompAttr*);
+
+struct WinState { RECT rc; bool styled; };
+static std::map<HWND, WinState> g_wins;
+
+static BOOL CALLBACK CollectTaskbars(HWND h, LPARAM lp)
+{
+    wchar_t cls[64];
+    DWORD pid = 0;
+    GetWindowThreadProcessId(h, &pid);
+    if (pid == GetCurrentProcessId() && GetClassNameW(h, cls, 64) &&
+        (wcscmp(cls, L"Shell_TrayWnd") == 0 || wcscmp(cls, L"Shell_SecondaryTrayWnd") == 0))
+        ((std::vector<HWND>*)lp)->push_back(h);
+    return TRUE;
+}
+
+static void StyleWindow(HWND h, const Style& s, bool on)
+{
+    static SWCA swca = (SWCA)GetProcAddress(GetModuleHandleW(L"user32.dll"), "SetWindowCompositionAttribute");
+    AccentPolicy ap = { on ? 3 /*ACCENT_ENABLE_BLURBEHIND*/ : 0, 0, 0, 0 };
+    WinCompAttr d = { 19 /*WCA_ACCENT_POLICY*/, &ap, sizeof(ap) };
+    BOOL ok = swca ? swca(h, &d) : FALSE;
+    if (!on) { SetWindowRgn(h, nullptr, TRUE); return; }
+    RECT rc; GetWindowRect(h, &rc);
+    UINT dpi = 96;
+    typedef UINT(WINAPI* GDFW)(HWND);
+    static GDFW gdfw = (GDFW)GetProcAddress(GetModuleHandleW(L"user32.dll"), "GetDpiForWindow");
+    if (gdfw) dpi = gdfw(h);
+    double k = dpi / 96.0;
+    int w = rc.right - rc.left, hgt = rc.bottom - rc.top;
+    int mx = (int)(s.marginX * k + 0.5), my = (int)(s.marginY * k + 0.5), r = (int)(s.radius * 2 * k + 0.5);
+    if (2 * mx >= w - 20) mx = 0;
+    if (2 * my >= hgt - 10) my = 0;
+    HRGN rgn = r > 0 ? CreateRoundRectRgn(mx, my, w - mx + 1, hgt - my + 1, r, r) : CreateRectRgn(mx, my, w - mx, hgt - my);
+    if (!SetWindowRgn(h, rgn, TRUE)) DeleteObject(rgn);
+    Log(L"Размытие окна панели %p: %ls, форма %dx%d, отступы %d/%d px", h, ok ? L"включено" : L"не удалось", w, hgt, mx, my);
+}
+
+// Вызывается из рабочего потока (не из обработчика дерева): SetWindowRgn ждёт поток окна панели.
+static void ApplyWindows(bool force)
+{
+    EnterCriticalSection(&g_lock); Style s = g_style; LeaveCriticalSection(&g_lock);
+    bool on = s.enabled && s.mode == L"acrylic";
+    std::vector<HWND> list;
+    EnumWindows(CollectTaskbars, (LPARAM)&list);
+    for (HWND h : list)
+    {
+        RECT rc; GetWindowRect(h, &rc);
+        WinState& st = g_wins[h];
+        bool moved = memcmp(&rc, &st.rc, sizeof(rc)) != 0;
+        if (on && (force || moved || !st.styled)) { StyleWindow(h, s, true); st.styled = true; }
+        else if (!on && st.styled) { StyleWindow(h, s, false); st.styled = false; }
+        st.rc = rc;
+    }
+}
+
 static DWORD WINAPI WatchThread(LPVOID)
 {
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     ReadStyle();
     HRESULT hr = g_vts->AdviseVisualTreeChange(&g_watcher);
     Log(L"AdviseVisualTreeChange = 0x%08X", (unsigned)hr);
+    ApplyWindows(true);
+    int ticks = 0;
     for (;;)
     {
-        // Раз в минуту пишем, сколько изменений дерева пришло, — чтобы видеть, не грузим ли мы Проводник.
-        if (WaitForSingleObject(g_reload, 60000) == WAIT_TIMEOUT)
+        // Раз в 2 с проверяем, не изменился ли размер окон панели (тогда обновляем форму);
+        // раз в минуту пишем, сколько изменений дерева пришло, — чтобы видеть, не грузим ли мы Проводник.
+        if (WaitForSingleObject(g_reload, 2000) == WAIT_TIMEOUT)
         {
-            LONG n = InterlockedExchange(&g_events, 0);
-            if (n) Log(L"Изменений дерева за минуту: %ld", n);
+            ApplyWindows(false);
+            if (++ticks % 30 == 0)
+            {
+                LONG n = InterlockedExchange(&g_events, 0);
+                if (n) Log(L"Изменений дерева за минуту: %ld", n);
+            }
             continue;
         }
         Log(L"Перечитываю настройки");
@@ -350,6 +419,7 @@ static DWORD WINAPI WatchThread(LPVOID)
         EnterCriticalSection(&g_lock); g_tree.clear(); LeaveCriticalSection(&g_lock);
         hr = g_vts->AdviseVisualTreeChange(&g_watcher);
         Log(L"Переподписка = 0x%08X", (unsigned)hr);
+        ApplyWindows(true);
     }
 }
 
