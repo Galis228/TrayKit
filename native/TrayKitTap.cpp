@@ -66,8 +66,8 @@ struct Style
     int opacity = 100;                // прозрачность материала в режиме acrylic, %
     int radius = 8, marginX = 6, marginY = 4;
     bool hideStroke = true;
-    bool moveIcons = true;
-    int blurType = 4;                 // 4 — акриловое размытие окна (оттенок рисует Windows), 3 — простое размытие            // отступ у всей панели (фон + кнопки + трей), как в Windhawk
+    bool moveIcons = true;            // отступ у всей панели (фон + кнопки + трей), как в Windhawk
+    int blurType = 5;                 // 5 — системный фон окна, 4 — акрил акцента, 3 — простое размытие
 };
 static Style g_style;
 
@@ -94,7 +94,7 @@ static void ReadStyle()
     s.marginY = IniInt(L"MarginY", 4, 0, 30);
     s.hideStroke = IniInt(L"HideStroke", 1, 0, 1) != 0;
     s.moveIcons = IniInt(L"MoveIcons", 1, 0, 1) != 0;
-    s.blurType = IniInt(L"BlurType", 4, 3, 5);
+    s.blurType = IniInt(L"BlurType", 5, 3, 5);
     EnterCriticalSection(&g_lock); g_style = s; LeaveCriticalSection(&g_lock);
     Log(L"Настройки: enabled=%d mode=%ls color=%ls opacity=%d radius=%d margin=%d,%d hideStroke=%d moveIcons=%d",
         s.enabled, s.mode.c_str(), s.color.c_str(), s.opacity, s.radius, s.marginX, s.marginY, s.hideStroke, s.moveIcons);

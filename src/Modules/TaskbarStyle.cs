@@ -167,7 +167,7 @@ namespace TrayKit
                 sb.AppendLine("MarginY=" + Edge);
                 sb.AppendLine("HideStroke=" + (B("HideStroke", true) ? 1 : 0));
                 sb.AppendLine("MoveIcons=" + (B("MoveIcons", true) ? 1 : 0));
-                string bt = S("BlurType", "acrylic");
+                string bt = S("BlurType", "system");
                 sb.AppendLine("BlurType=" + (bt == "blur" ? 3 : bt == "system" ? 5 : 4));
                 File.WriteAllText(IniPath, sb.ToString(), new UnicodeEncoding(false, true));   // UTF-16 с BOM — так его понимает GetPrivateProfileString
             }
@@ -388,7 +388,7 @@ namespace TrayKit
         {
             if (Bg == "blur")
             {
-                string bt = S("BlurType", "acrylic");
+                string bt = S("BlurType", "system");
                 string[] types = { "acrylic", "system", "blur" };
                 pg.Seg("Тип размытия", new[] { "Акрил", "Системный", "Простое" }, Math.Max(0, Array.IndexOf(types, bt)), i => SetOpt("BlurType", types[i]));
             }
