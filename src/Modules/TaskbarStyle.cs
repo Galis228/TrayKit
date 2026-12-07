@@ -30,14 +30,13 @@ namespace TrayKit
         static readonly string[] Bgs = { "blur", "color", "none" };
         static readonly string[] BgNames = { "Размытие", "Цвет", "Без фона" };
 
-        // Готовые варианты: фон, прозрачность, ширина %, скругление, отступ от края.
-        class Preset { public string Name, Glyph, Bg; public int Transp, Width, Radius, Edge; }
+        // Готовые варианты формы: ширина %, скругление, отступ от края. Фон и прозрачность они не трогают.
+        class Preset { public string Name, Glyph; public int Width, Radius, Edge; }
         static readonly Preset[] Presets =
         {
-            new Preset { Name = "Плавающая", Glyph = "\uE737", Bg = "blur", Transp = 50, Width = 98, Radius = 12, Edge = 4 },
-            new Preset { Name = "Док по центру", Glyph = "\uE8A0", Bg = "blur", Transp = 50, Width = 60, Radius = 22, Edge = 4 },
-            new Preset { Name = "Стекло", Glyph = "\uE790", Bg = "color", Transp = 60, Width = 100, Radius = 0, Edge = 0 },
-            new Preset { Name = "Прозрачная", Glyph = "\uE7B3", Bg = "none", Transp = 100, Width = 100, Radius = 0, Edge = 0 },
+            new Preset { Name = "Во всю ширину", Glyph = "\uE75B", Width = 100, Radius = 0, Edge = 0 },
+            new Preset { Name = "Плавающая", Glyph = "\uE737", Width = 98, Radius = 12, Edge = 4 },
+            new Preset { Name = "Док по центру", Glyph = "\uE8A0", Width = 60, Radius = 22, Edge = 4 },
         };
 
         string Bg { get { string v = S("Bg", ""); return Array.IndexOf(Bgs, v) >= 0 ? v : "blur"; } }
@@ -49,13 +48,13 @@ namespace TrayKit
         Preset Current()
         {
             foreach (var p in Presets)
-                if (p.Bg == Bg && p.Width == WidthPct && p.Radius == Radius && p.Edge == Edge && (p.Bg == "none" || p.Transp == Transp)) return p;
+                if (p.Width == WidthPct && p.Radius == Radius && p.Edge == Edge) return p;
             return null;
         }
 
         void ApplyPreset(Preset p)
         {
-            Cfg.Set(K("Bg"), p.Bg); Cfg.Set(K("Transp"), p.Transp); Cfg.Set(K("Width"), p.Width);
+            Cfg.Set(K("Width"), p.Width);
             Cfg.Set(K("Radius"), p.Radius); Cfg.Set(K("Edge"), p.Edge);
             Cfg.Set(K("Enabled"), true); Cfg.Save();
             if (Running) Push(); else App.Reload();
@@ -331,7 +330,7 @@ namespace TrayKit
         public override void Flyout(FPage p)
         {
             var cur = Current();
-            p.Tile("\uE75B", "Панель задач", Enabled ? (cur != null ? cur.Name : "Своя") : "Обычная", Enabled,
+            p.Tile("\uE75B", "Панель задач", Enabled ? (cur != null ? cur.Name : "Своя форма") + " · " + BgNames[Array.IndexOf(Bgs, Bg)] : "Обычная", Enabled,
                 () => { Cfg.Set(K("Enabled"), !Enabled); Cfg.Save(); App.Reload(); },
                 Page);
         }
@@ -346,7 +345,7 @@ namespace TrayKit
                 var x = pr;
                 pg.Item(pr.Name, () => ApplyPreset(x), cur == pr, pr.Glyph);
             }
-            if (Enabled && cur == null) pg.Info("Своя — настроена ползунками ниже", "\uE70F");
+            if (Enabled && cur == null) pg.Info("Своя форма — настроена ползунками ниже", "\uE70F");
             if (!Enabled) return;
 
             pg.Header("Фон");
