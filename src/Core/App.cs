@@ -57,6 +57,7 @@ namespace TrayKit
 
             // Порядок важен: Windows запоминает место иконки в трее по её номеру,
             // поэтому все иконки создаются сразу и всегда в одном порядке.
+            Log.Trace("Создание модулей");
             App.Modules = new List<Module>
             {
                 new TempModule(),
@@ -75,14 +76,30 @@ namespace TrayKit
                 new TaskbarModule(),
             };
             fallback = new TrayIcon();
+            // Сразу показываем иконку «TK»: открытие датчиков может занять несколько секунд.
+            fallback.Set("TK", Color.FromArgb(0x4F, 0xC3, 0xF7), "TrayKit запускается…");
+            Log.Trace("Иконка TK показана");
 
             SystemEvents.PowerModeChanged += OnPower;
             SystemEvents.DisplaySettingsChanged += OnDisplay;
             App.Msg.Message += OnMessage;
 
             timer.Tick += (o, e) => Tick();
-            Reload();
-            timer.Start();
+            var init = new Timer { Interval = 300 };
+            init.Tick += (o, e) =>
+            {
+                init.Stop(); init.Dispose();
+                try { Reload(); }
+                catch (Exception ex) { Log.Write("Reload", ex); Log.Trace("ОШИБКА: " + ex); }
+                timer.Start();
+                Log.Trace("Запуск завершён");
+                if (!Cfg.GetBool("General.Welcomed", false))
+                {
+                    Cfg.Set("General.Welcomed", true); Cfg.Save();
+                    Osd.Show("TrayKit запущен — меню по клику на иконку");
+                }
+            };
+            init.Start();
 
             // Запись о новой иконке Windows создаёт только после её появления — закрепляем повторно.
             var promote = new Timer { Interval = 5000 };
@@ -100,21 +117,33 @@ namespace TrayKit
 
             HwNeeds needs = HwNeeds.None;
             foreach (var m in App.Modules) if (m.Enabled) needs |= m.Needs;
+            Log.Trace("Открытие датчиков: " + needs);
             Hw.Configure(needs);
+            Log.Trace("Датчики открыты" + (Hw.Error != null ? " с ошибкой: " + Hw.Error : ""));
 
             foreach (var m in App.Modules)
                 if (m.Enabled)
-                    try { m.DoRestart(); } catch (Exception ex) { Log.Write(m.Id + ".Start", ex); }
+                {
+                    Log.Trace("Старт модуля " + m.Id);
+                    try { m.DoRestart(); } catch (Exception ex) { Log.Write(m.Id + ".Start", ex); Log.Trace("  ошибка: " + ex.Message); }
+                }
+            Log.Trace("Первое обновление");
+            traceTick = true;
             Tick();
+            traceTick = false;
         }
 
+        bool traceTick;
         void Tick()
         {
             sec++;
             Hw.NextTick();
             foreach (var m in App.Modules)
                 if (m.Running)
+                {
+                    if (traceTick) Log.Trace("  обновление " + m.Id);
                     try { m.Tick(sec); } catch (Exception ex) { Log.Write(m.Id + ".Tick", ex); }
+                }
             UpdateFallback();
         }
 
@@ -216,25 +245,55 @@ namespace TrayKit
         [STAThread]
         static void Main()
         {
+            AppDomain.CurrentDomain.UnhandledException += (o, e) => Fatal(e.ExceptionObject as Exception);
             bool created;
             using (var mtx = new System.Threading.Mutex(true, "TrayKit_SingleInstance", out created))
             {
-                if (!created) return;
+                if (!created)
+                {
+                    MessageBox.Show("TrayKit уже запущен. Его иконка может быть спрятана под стрелкой ^ у часов.\n\n" +
+                        "Если иконки нигде нет, завершите процесс TrayKit.exe в Диспетчере задач и запустите снова.", "TrayKit");
+                    return;
+                }
+                Log.Trace("Старт " + Application.ExecutablePath);
                 try { Native.SetProcessDPIAware(); } catch { }
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
                 Application.ThreadException += (o, e) => Log.Write("UI", e.Exception);
                 Cfg.Load();
-                Relaunch = Autostart.RelaunchFromInstallDir();
-                if (!Relaunch)
+
+                string lib = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(Application.ExecutablePath), "lib", "LibreHardwareMonitorLib.dll");
+                if (!System.IO.File.Exists(lib) || !System.IO.File.Exists(Application.ExecutablePath + ".config"))
                 {
-                    Autostart.PromoteTrayIcons();
-                    Application.Run(new TrayApp());
+                    MessageBox.Show("Рядом с TrayKit.exe нет папки lib\\ или файла TrayKit.exe.config.\n\n" +
+                        "Запускайте TrayKit.exe из папки, где лежит build.cmd (после сборки там появятся lib\\ и exe).", "TrayKit");
+                    return;
                 }
+
+                try
+                {
+                    Relaunch = Autostart.RelaunchFromInstallDir();
+                    if (!Relaunch)
+                    {
+                        Autostart.PromoteTrayIcons();
+                        Log.Trace("Запуск интерфейса");
+                        Application.Run(new TrayApp());
+                    }
+                }
+                catch (Exception ex) { Fatal(ex); }
                 mtx.ReleaseMutex();
             }
             if (Relaunch)
                 try { Process.Start(Autostart.InstalledExe); } catch { }
+        }
+
+        static void Fatal(Exception ex)
+        {
+            if (ex == null) return;
+            Log.Write("FATAL", ex);
+            Log.Trace("FATAL: " + ex);
+            MessageBox.Show("TrayKit не смог запуститься:\n\n" + ex.GetType().Name + ": " + ex.Message +
+                "\n\nПодробности — в " + System.IO.Path.Combine(Cfg.Dir, "startup.log"), "TrayKit", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }
 }

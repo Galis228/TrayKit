@@ -84,6 +84,23 @@ namespace TrayKit
             Write(where + ": " + ex.GetType().Name + ": " + ex.Message);
         }
 
+        // Пошаговый журнал запуска (перезаписывается при каждом старте): видно, где программа зависла.
+        static string tracePath;
+        public static void Trace(string msg)
+        {
+            try
+            {
+                Directory.CreateDirectory(Cfg.Dir);
+                if (tracePath == null)
+                {
+                    tracePath = Path.Combine(Cfg.Dir, "startup.log");
+                    File.WriteAllText(tracePath, "");
+                }
+                File.AppendAllText(tracePath, DateTime.Now.ToString("HH:mm:ss.fff") + "  " + msg + Environment.NewLine);
+            }
+            catch { }
+        }
+
         public static void Write(string msg)
         {
             try
