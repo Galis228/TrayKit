@@ -335,53 +335,46 @@ namespace TrayKit
                 Page);
         }
 
+        static readonly string[] ViewShort = { "Обычная", "Широкая", "Плавающая", "Док" };
+
         void Page(FPage pg)
         {
             var cur = Enabled ? Current() : null;
-            pg.Header("Вид");
-            pg.Item("Обычная", () => { Cfg.Set(K("Enabled"), false); Cfg.Save(); App.Reload(); }, !Enabled, "\uE80F");
-            foreach (var pr in Presets)
+            int sel = !Enabled ? 0 : cur == null ? -1 : Array.IndexOf(Presets, cur) + 1;
+            pg.Seg(sel == -1 ? "Вид — своя форма" : "Вид", ViewShort, sel, i =>
             {
-                var x = pr;
-                pg.Item(pr.Name, () => ApplyPreset(x), cur == pr, pr.Glyph);
-            }
-            if (Enabled && cur == null) pg.Info("Своя форма — настроена ползунками ниже", "\uE70F");
+                if (i == 0) { Cfg.Set(K("Enabled"), false); Cfg.Save(); App.Reload(); }
+                else ApplyPreset(Presets[i - 1]);
+            });
             if (!Enabled) return;
 
-            pg.Header("Фон");
             string bg = Bg;
-            for (int i = 0; i < Bgs.Length; i++)
-            {
-                string v = Bgs[i];
-                var it = pg.Item(BgNames[i], () => SetOpt("Bg", v), bg == v, v == "blur" ? "\uE790" : v == "color" ? null : "\uE711");
-                if (v == "color") it.Swatch = C("Tint", Color.FromArgb(32, 32, 32));
-            }
+            pg.Seg("Фон", BgNames, Array.IndexOf(Bgs, bg), i => SetOpt("Bg", Bgs[i]));
             if (bg != "none") pg.Slider("\uE706", "Прозрачность фона, %", 0, 100, Transp, v => Live("Transp", v));
-
-            pg.Header("Размер и форма");
-            pg.Slider("\uE740", "Ширина панели, % экрана", 30, 100, WidthPct, v => Live("Width", v));
-            pg.Slider("\uE71A", "Скругление углов", 0, 30, Radius, v => Live("Radius", v));
-            pg.Slider("\uE70D", "Отступ от края экрана", 0, 16, Edge, v => Live("Edge", v));
-
+            pg.Slider("\uE740", "Ширина, % экрана", 30, 100, WidthPct, v => Live("Width", v));
             pg.Sub("Дополнительно", More, "\uE713");
         }
 
         void More(FPage pg)
         {
+            pg.Slider("\uE71A", "Скругление углов", 0, 30, Radius, v => Live("Radius", v));
+            pg.Slider("\uE70D", "Отступ от края экрана", 0, 16, Edge, v => Live("Edge", v));
             bool mv = B("MoveIcons", true), hs = B("HideStroke", true);
-            pg.Item("Кнопки и трей сужаются вместе с фоном", () => SetOpt("MoveIcons", !mv), mv, "\uE8AB");
-            pg.Item("Убрать светлую линию сверху", () => SetOpt("HideStroke", !hs), hs, "\uE738");
-            pg.Item("Цвет фона и оттенка…", () => App.OpenSettings(Id), false, "\uE790").CloseAfter = true;
-            pg.Item("Сбросить настройки", () =>
+            pg.Item("Кнопки и трей сужаются с фоном", () => SetOpt("MoveIcons", !mv), mv, "\uE8AB");
+            pg.Item("Убрать линию сверху", () => SetOpt("HideStroke", !hs), hs, "\uE738");
+            var color = pg.Item("Цвет фона…", () => App.OpenSettings(Id), false, "\uE790");
+            color.Swatch = C("Tint", Color.FromArgb(32, 32, 32));
+            color.CloseAfter = true;
+            pg.Item("Сбросить", () =>
             {
                 foreach (var k in new[] { "Bg", "Transp", "Width", "Radius", "Edge", "Tint", "MoveIcons", "HideStroke" }) Cfg.Remove(K(k));
                 Cfg.Save(); if (Running) Push();
             }, false, "\uE777");
-            pg.Header("Если что-то не так");
             pg.Item("Перезапустить Проводник", RestartExplorer, false, "\uE72C").CloseAfter = true;
-            pg.Item("Открыть журнал", () => { try { Process.Start("notepad.exe", "\"" + LogPath + "\""); } catch { } }, false, "\uE8A5").CloseAfter = true;
-            pg.Info(Running ? Status : "Выключено", "\uE946");
+            pg.Item("Журнал", () => { try { Process.Start("notepad.exe", "\"" + LogPath + "\""); } catch { } }, false, "\uE8A5", Running ? Short(Status) : "выкл.").CloseAfter = true;
         }
+
+        static string Short(string s) { return s.Length > 22 ? s.Substring(0, 21) + "…" : s; }
 
         public override void Settings(Page p)
         {

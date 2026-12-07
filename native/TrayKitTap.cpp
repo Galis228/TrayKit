@@ -372,6 +372,23 @@ static void StyleWindow(HWND h, const Style& s, bool on)
     Log(L"Размытие окна панели %p: %ls, форма %dx%d, отступы %d/%d px", h, ok ? L"включено" : L"не удалось", w, hgt, mx, my);
 }
 
+// Проводник может сам переустановить эффект окна панели — проверяем и возвращаем размытие.
+static int g_resetLogged;
+static void KeepBlur(HWND h)
+{
+    static SWCA gwca = (SWCA)GetProcAddress(GetModuleHandleW(L"user32.dll"), "GetWindowCompositionAttribute");
+    static SWCA swca = (SWCA)GetProcAddress(GetModuleHandleW(L"user32.dll"), "SetWindowCompositionAttribute");
+    if (!gwca || !swca) return;
+    AccentPolicy ap = {};
+    WinCompAttr d = { 19, &ap, sizeof(ap) };
+    if (!gwca(h, &d)) return;
+    if (ap.state == 3) return;
+    if (g_resetLogged++ < 5) Log(L"Эффект окна панели сброшен (state=%d) — возвращаю размытие", ap.state);
+    AccentPolicy np = { 3, 0, 0, 0 };
+    WinCompAttr nd = { 19, &np, sizeof(np) };
+    swca(h, &nd);
+}
+
 // Вызывается из рабочего потока (не из обработчика дерева): SetWindowRgn ждёт поток окна панели.
 static void ApplyWindows(bool force)
 {
@@ -385,6 +402,7 @@ static void ApplyWindows(bool force)
         WinState& st = g_wins[h];
         bool moved = memcmp(&rc, &st.rc, sizeof(rc)) != 0;
         if (on && (force || moved || !st.styled)) { StyleWindow(h, s, true); st.styled = true; }
+        else if (on) KeepBlur(h);
         else if (!on && st.styled) { StyleWindow(h, s, false); st.styled = false; }
         st.rc = rc;
     }

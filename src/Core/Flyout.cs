@@ -312,6 +312,48 @@ namespace TrayKit
         }
     }
 
+    // Переключатель из нескольких вариантов в одну строку (как сегменты в настройках Windows 11).
+    class FSeg : FNode
+    {
+        public string Label;
+        public string[] Options;
+        public int Selected;
+        public Action<int> Changed;
+        Rectangle box;
+        public override bool Interactive { get { return true; } }
+        public override int Height(FStyle st) { return st.P(Label == null ? 40 : 58); }
+
+        public override void Paint(Graphics g, FTheme t, FStyle st)
+        {
+            int top = R.Y;
+            if (Label != null)
+            {
+                Gfx.Text(g, Label, st.Small, new Rectangle(R.X + st.P(4), R.Y, R.Width, st.P(18)), t.Sub, Gfx.Left);
+                top += st.P(20);
+            }
+            box = new Rectangle(R.X, top, R.Width, st.P(34));
+            Gfx.Fill(g, box, st.P(6), t.Card);
+            int n = Options.Length;
+            for (int i = 0; i < n; i++)
+            {
+                int x0 = box.X + box.Width * i / n, x1 = box.X + box.Width * (i + 1) / n;
+                var cell = new Rectangle(x0 + st.P(3), box.Y + st.P(3), x1 - x0 - st.P(6), box.Height - st.P(6));
+                bool sel = i == Selected;
+                if (sel) Gfx.Fill(g, cell, st.P(4), t.Accent);
+                Gfx.Text(g, Options[i], st.Small, cell, sel ? t.AccentText : t.Text, Gfx.Center);
+            }
+        }
+
+        public override void Click(Point p, FlyoutForm f)
+        {
+            if (box.Width <= 0 || !box.Contains(p)) return;
+            int i = (p.X - box.X) * Options.Length / box.Width;
+            if (i < 0 || i >= Options.Length || i == Selected) return;
+            Selected = i;
+            f.Run(() => Changed(i), false);
+        }
+    }
+
     // Строка подменю: пункт с отметкой, цветом или значением справа.
     class FItem : FNode
     {
@@ -402,6 +444,11 @@ namespace TrayKit
         public FItem Item(string text, Action click, bool check = false, string glyph = null, string right = null)
         {
             return Add(new FItem { Text = text, Action = click, Checked = check, Glyph = glyph, Right = right }, "item:" + text);
+        }
+
+        public FSeg Seg(string label, string[] options, int selected, Action<int> changed)
+        {
+            return Add(new FSeg { Label = label, Options = options, Selected = selected, Changed = changed }, "seg:" + label);
         }
 
         public FItem Sub(string text, Action<FPage> page, string glyph = null, string right = null)
