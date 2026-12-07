@@ -135,15 +135,6 @@ namespace TrayKit
             File.Move(newExe, exe);
             string cfgSrc = Path.Combine(root, "TrayKit.exe.config");
             if (File.Exists(cfgSrc)) File.Copy(cfgSrc, exe + ".config", true);
-            // Готовая библиотека стиля панели (Проводник грузит её копию, так что файл не занят).
-            string nativeSrc = Path.Combine(root, "native");
-            if (Directory.Exists(nativeSrc))
-            {
-                string nativeDst = Path.Combine(ExeDir, "native");
-                Directory.CreateDirectory(nativeDst);
-                foreach (var f in Directory.GetFiles(nativeSrc, "*.dll"))
-                    try { File.Copy(f, Path.Combine(nativeDst, Path.GetFileName(f)), true); } catch (Exception ex) { Log.Write("Обновление native", ex); }
-            }
             try { Directory.Delete(work, true); } catch { }
 
             Post(() =>

@@ -87,7 +87,6 @@ namespace TrayKit
                 new ScreenModule(),
                 new DiskModule(),
                 new ClipModule(),
-                new TaskbarStyleModule(),
             };
             fallback = new TrayIcon();
             // Сразу показываем иконку «TK»: открытие датчиков может занять несколько секунд.
@@ -115,6 +114,7 @@ namespace TrayKit
             };
             init.Start();
             Updater.Init();
+            TaskbarCleanup.Run();
 
             // Запись о новой иконке Windows создаёт только после её появления — закрепляем повторно.
             var promote = new Timer { Interval = 5000 };

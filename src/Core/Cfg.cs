@@ -68,6 +68,7 @@ namespace TrayKit
 
         public static void Set(string key, string v) { d[key] = v ?? ""; }
         public static void Remove(string key) { d.Remove(key); }
+        public static System.Collections.Generic.IEnumerable<string> Keys() { return d.Keys; }
         public static void Set(string key, int v) { d[key] = v.ToString(); }
         public static void Set(string key, bool v) { d[key] = v ? "1" : "0"; }
         public static void Set(string key, Color c) { d[key] = Hex(c); }
