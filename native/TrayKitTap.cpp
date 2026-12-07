@@ -11,10 +11,11 @@
 // переподписывается, получает дерево заново и применяет новые значения (или снимает свои).
 //
 // Сборка (mingw-w64):  x86_64-w64-mingw32-g++ -std=c++17 -O2 -shared -static -s
-//                      -o TrayKitTap.dll TrayKitTap.cpp TrayKitTap.def -lole32 -loleaut32 -luuid -lgdi32 -luser32
+//                      -o TrayKitTap.dll TrayKitTap.cpp TrayKitTap.def -lole32 -loleaut32 -luuid -lgdi32 -luser32 -ldwmapi
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <ocidl.h>
+#include <dwmapi.h>
 #include "xamlom.h"
 #include <map>
 #include <string>
@@ -371,7 +372,13 @@ static void StyleWindow(HWND h, const Style& s, bool on)
     AccentPolicy ap = { on ? s.blurType : 0, on ? 2 : 0, on ? AccentColor(s) : 0, 0 };
     WinCompAttr d = { 19 /*WCA_ACCENT_POLICY*/, &ap, sizeof(ap) };
     BOOL ok = swca ? swca(h, &d) : FALSE;
-    if (!on) { SetWindowRgn(h, nullptr, TRUE); return; }
+    if (!on)
+    {
+        SetWindowRgn(h, nullptr, TRUE);
+        DWM_BLURBEHIND off = { DWM_BB_ENABLE, FALSE, nullptr, FALSE };
+        DwmEnableBlurBehindWindow(h, &off);
+        return;
+    }
     RECT rc; GetWindowRect(h, &rc);
     UINT dpi = 96;
     typedef UINT(WINAPI* GDFW)(HWND);
@@ -383,6 +390,13 @@ static void StyleWindow(HWND h, const Style& s, bool on)
     if (2 * mx >= w - 20) mx = 0;
     if (2 * my >= hgt - 10) my = 0;
     HRGN rgn = r > 0 ? CreateRoundRectRgn(mx, my, w - mx + 1, hgt - my + 1, r, r) : CreateRectRgn(mx, my, w - mx, hgt - my);
+    // Размытие акцента Windows 11 игнорирует форму окна, но учитывает область blur-behind DWM:
+    // задаём её тем же скруглённым прямоугольником.
+    HRGN blurRgn = r > 0 ? CreateRoundRectRgn(mx, my, w - mx + 1, hgt - my + 1, r, r) : CreateRectRgn(mx, my, w - mx, hgt - my);
+    DWM_BLURBEHIND bb = { DWM_BB_ENABLE | DWM_BB_BLURREGION, TRUE, blurRgn, FALSE };
+    HRESULT bhr = DwmEnableBlurBehindWindow(h, &bb);
+    DeleteObject(blurRgn);
+    Log(L"Область размытия DWM: 0x%08X", (unsigned)bhr);
     BOOL rok = SetWindowRgn(h, rgn, TRUE);
     if (!rok) { Log(L"SetWindowRgn не удалось: %lu", GetLastError()); DeleteObject(rgn); }
     Log(L"Размытие окна панели %p (тип %d, цвет %08X): %ls, форма %dx%d, отступы %d/%d px", h, s.blurType, (unsigned)AccentColor(s), ok ? L"включено" : L"не удалось", w, hgt, mx, my);
