@@ -100,7 +100,14 @@ namespace TrayKit
         readonly Dictionary<int, Action> hotkeys = new Dictionary<int, Action>();
         int nextId = 1;
 
-        public MsgWindow() { CreateHandle(new CreateParams { Caption = "TrayKitMsg" }); }
+        public MsgWindow()
+        {
+            CreateHandle(new CreateParams { Caption = "TrayKitMsg" });
+            // TrayKit работает от администратора, а Проводник — нет: без разрешения Windows не доставит
+            // сообщение о перезапуске панели задач более привилегированному окну.
+            try { ChangeWindowMessageFilterEx(Handle, (uint)WM_TASKBARCREATED, 1, IntPtr.Zero); } catch { }
+        }
+        [DllImport("user32.dll")] static extern bool ChangeWindowMessageFilterEx(IntPtr hwnd, uint msg, uint action, IntPtr info);
 
         // spec — строка вида "Ctrl+Alt+K". Возвращает id или 0, если не удалось.
         public int AddHotkey(string spec, Action action)

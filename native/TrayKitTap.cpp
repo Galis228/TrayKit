@@ -1,0 +1,368 @@
+// TrayKitTap.dll — стилизация панели задач Windows 11 через XAML Diagnostics.
+//
+// Тот же механизм, что у Windhawk (Windows 11 Taskbar Styler) и TranslucentTB:
+// TrayKit вызывает InitializeXamlDiagnosticsEx, и Проводник сам загружает эту библиотеку
+// как «инструмент отладки XAML». Библиотека подписывается на изменения дерева элементов
+// панели и меняет свойства прямоугольников фона (BackgroundFill / BackgroundStroke):
+// отступы (плавающая панель), радиус углов, прозрачность и заливку.
+//
+// Настройки читаются из ini-файла, путь к которому TrayKit передаёт как initialization data.
+// Перечитать настройки: TrayKit выставляет событие Local\TrayKitTapReload — библиотека
+// переподписывается, получает дерево заново и применяет новые значения (или снимает свои).
+//
+// Сборка (mingw-w64):  x86_64-w64-mingw32-g++ -std=c++17 -O2 -shared -static -s
+//                      -o TrayKitTap.dll TrayKitTap.cpp TrayKitTap.def -lole32 -loleaut32 -luuid
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <ocidl.h>
+#include "xamlom.h"
+#include <map>
+#include <string>
+#include <vector>
+#include <cstdio>
+#include <cwchar>
+
+// {1FF4D2D7-C3E2-433A-AE8F-A20BEA351CC8} — должен совпадать с TaskbarStyle.cs
+static const CLSID CLSID_TrayKitTap = { 0x1ff4d2d7, 0xc3e2, 0x433a, { 0xae, 0x8f, 0xa2, 0x0b, 0xea, 0x35, 0x1c, 0xc8 } };
+
+static const IID IID_IVTSCallback  = { 0xaa7a8931, 0x80e4, 0x4fec, { 0x8f, 0x3b, 0x55, 0x3f, 0x87, 0xb4, 0x96, 0x6e } };
+static const IID IID_IVTSCallback2 = { 0xbad9eb88, 0xae77, 0x4397, { 0xb9, 0x48, 0x5f, 0xa2, 0xdb, 0x0a, 0x19, 0xea } };
+static const IID IID_IVTS3         = { 0x0e79c6e0, 0x85a0, 0x4be8, { 0xb4, 0x1a, 0x65, 0x5c, 0xf1, 0xfd, 0x19, 0xbd } };
+static const IID IID_IXamlDiag     = { 0x18c9e2b6, 0x3f43, 0x4116, { 0x9f, 0x2b, 0xff, 0x93, 0x5d, 0x77, 0x70, 0xd2 } };
+
+static HMODULE g_module;
+static CRITICAL_SECTION g_lock;
+static std::wstring g_ini, g_log;
+static IVisualTreeService3* g_vts;
+static HANDLE g_reload;
+static volatile LONG g_started;
+
+// ------------------------------------------------------------------ журнал
+static void Log(const wchar_t* fmt, ...)
+{
+    if (g_log.empty()) return;
+    wchar_t buf[1024];
+    va_list a; va_start(a, fmt); _vsnwprintf(buf, 1023, fmt, a); va_end(a); buf[1023] = 0;
+    SYSTEMTIME t; GetLocalTime(&t);
+    wchar_t line[1200];
+    _snwprintf(line, 1199, L"%02d:%02d:%02d.%03d [%lu] %ls\r\n", t.wHour, t.wMinute, t.wSecond, t.wMilliseconds, GetCurrentThreadId(), buf);
+    line[1199] = 0;
+    char u8[3600];
+    int n = WideCharToMultiByte(CP_UTF8, 0, line, -1, u8, sizeof(u8), nullptr, nullptr);
+    if (n <= 1) return;
+    HANDLE f = CreateFileW(g_log.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS, 0, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return;
+    DWORD w; WriteFile(f, u8, n - 1, &w, nullptr); CloseHandle(f);
+}
+
+// ------------------------------------------------------------------ настройки
+struct Style
+{
+    bool enabled = false;
+    std::wstring mode = L"acrylic";   // acrylic — системный материал, tint — своя полупрозрачная заливка, clear — без фона
+    std::wstring color = L"#80202020";
+    int opacity = 100;                // прозрачность материала в режиме acrylic, %
+    int radius = 8, marginX = 6, marginY = 4;
+    bool hideStroke = true;
+};
+static Style g_style;
+
+static std::wstring IniStr(const wchar_t* key, const wchar_t* def)
+{
+    wchar_t b[256];
+    GetPrivateProfileStringW(L"Style", key, def, b, 256, g_ini.c_str());
+    return b;
+}
+static int IniInt(const wchar_t* key, int def, int lo, int hi)
+{
+    int v = (int)GetPrivateProfileIntW(L"Style", key, def, g_ini.c_str());
+    return v < lo ? lo : v > hi ? hi : v;
+}
+static void ReadStyle()
+{
+    Style s;
+    s.enabled = IniInt(L"Enabled", 0, 0, 1) != 0;
+    s.mode = IniStr(L"Mode", L"acrylic");
+    s.color = IniStr(L"Color", L"#80202020");
+    s.opacity = IniInt(L"Opacity", 100, 0, 100);
+    s.radius = IniInt(L"Radius", 8, 0, 40);
+    s.marginX = IniInt(L"MarginX", 6, 0, 400);
+    s.marginY = IniInt(L"MarginY", 4, 0, 30);
+    s.hideStroke = IniInt(L"HideStroke", 1, 0, 1) != 0;
+    EnterCriticalSection(&g_lock); g_style = s; LeaveCriticalSection(&g_lock);
+    Log(L"Настройки: enabled=%d mode=%ls color=%ls opacity=%d radius=%d margin=%d,%d hideStroke=%d",
+        s.enabled, s.mode.c_str(), s.color.c_str(), s.opacity, s.radius, s.marginX, s.marginY, s.hideStroke);
+}
+
+// ------------------------------------------------------------------ дерево элементов
+struct Node { InstanceHandle parent; std::wstring type, name; };
+static std::map<InstanceHandle, Node> g_tree;
+static std::map<InstanceHandle, std::vector<unsigned>> g_applied;   // что мы поменяли — чтобы вернуть как было
+static std::map<std::wstring, std::wstring> g_typeOk;               // какое имя типа сработало в CreateInstance
+
+static bool EndsWith(const std::wstring& s, const wchar_t* t)
+{
+    size_t n = wcslen(t);
+    return s.size() >= n && s.compare(s.size() - n, n, t) == 0;
+}
+
+// Прямоугольник фона панели: имя BackgroundFill/BackgroundStroke, а выше по дереву — Taskbar.TaskbarBackground.
+static int Kind(const Node& n, InstanceHandle parent)
+{
+    if (!EndsWith(n.type, L"Rectangle")) return 0;
+    int k = n.name == L"BackgroundFill" ? 1 : n.name == L"BackgroundStroke" ? 2 : 0;
+    if (!k) return 0;
+    InstanceHandle p = parent;
+    bool known = false;
+    for (int i = 0; i < 5 && p; i++)
+    {
+        auto it = g_tree.find(p);
+        if (it == g_tree.end()) break;
+        known = true;
+        if (it->second.type.find(L"TaskbarBackground") != std::wstring::npos) return k;
+        p = it->second.parent;
+    }
+    return known ? 0 : k;   // предков не знаем — доверяем имени
+}
+
+static unsigned PropIndex(InstanceHandle h, const wchar_t* name)
+{
+    unsigned idx = 0;
+    HRESULT hr = g_vts->GetPropertyIndex(h, name, &idx);
+    if (FAILED(hr)) { Log(L"GetPropertyIndex(%ls) = 0x%08X", name, (unsigned)hr); return (unsigned)-1; }
+    return idx;
+}
+
+// Создаёт значение по строке. Имена типов для простых значений в разных сборках Windows разные,
+// поэтому пробуем несколько вариантов и запоминаем сработавший.
+static InstanceHandle Make(const wchar_t* const* types, const std::wstring& value)
+{
+    std::wstring key = types[0];
+    auto ok = g_typeOk.find(key);
+    for (int i = 0; types[i]; i++)
+    {
+        const wchar_t* t = ok != g_typeOk.end() ? ok->second.c_str() : types[i];
+        BSTR bt = SysAllocString(t), bv = SysAllocString(value.c_str());
+        InstanceHandle h = 0;
+        HRESULT hr = g_vts->CreateInstance(bt, bv, &h);
+        SysFreeString(bt); SysFreeString(bv);
+        if (SUCCEEDED(hr) && h) { if (ok == g_typeOk.end()) { g_typeOk[key] = t; Log(L"Тип значения: %ls", t); } return h; }
+        Log(L"CreateInstance(%ls, %ls) = 0x%08X", t, value.c_str(), (unsigned)hr);
+        if (ok != g_typeOk.end()) { g_typeOk.erase(ok); ok = g_typeOk.end(); }
+    }
+    return 0;
+}
+
+static const wchar_t* T_DOUBLE[] = { L"Windows.Foundation.Double", L"Double", L"System.Double", L"x:Double", nullptr };
+static const wchar_t* T_THICK[] = { L"Windows.UI.Xaml.Thickness", nullptr };
+static const wchar_t* T_VIS[] = { L"Windows.UI.Xaml.Visibility", nullptr };
+static const wchar_t* T_BRUSH[] = { L"Windows.UI.Xaml.Media.SolidColorBrush", L"Windows.UI.Xaml.Media.Brush", nullptr };
+
+static void Set(InstanceHandle h, const wchar_t* prop, const wchar_t* const* types, const std::wstring& value)
+{
+    unsigned idx = PropIndex(h, prop);
+    if (idx == (unsigned)-1) return;
+    InstanceHandle v = Make(types, value);
+    if (!v) return;
+    HRESULT hr = g_vts->SetProperty(h, v, idx);
+    if (FAILED(hr)) { Log(L"SetProperty(%ls = %ls) = 0x%08X", prop, value.c_str(), (unsigned)hr); return; }
+    g_applied[h].push_back(idx);
+}
+
+static std::wstring Num(double d) { wchar_t b[32]; _snwprintf(b, 31, L"%g", d); b[31] = 0; return b; }
+
+static void Restore(InstanceHandle h)
+{
+    auto it = g_applied.find(h);
+    if (it == g_applied.end()) return;
+    for (unsigned idx : it->second) g_vts->ClearProperty(h, idx);
+    g_applied.erase(it);
+}
+
+static void Apply(InstanceHandle h, int kind, const Style& s)
+{
+    Restore(h);
+    if (!s.enabled) return;
+    std::wstring margin = Num(s.marginX) + L"," + Num(s.marginY) + L"," + Num(s.marginX) + L"," + Num(s.marginY);
+    if (kind == 2 && (s.hideStroke || s.mode == L"clear")) { Set(h, L"Visibility", T_VIS, L"Collapsed"); return; }
+    Set(h, L"Margin", T_THICK, margin);
+    Set(h, L"RadiusX", T_DOUBLE, Num(s.radius));
+    Set(h, L"RadiusY", T_DOUBLE, Num(s.radius));
+    if (kind != 1) return;
+    if (s.mode == L"clear") Set(h, L"Fill", T_BRUSH, L"#00000000");
+    else if (s.mode == L"tint") Set(h, L"Fill", T_BRUSH, s.color);
+    else if (s.opacity < 100) Set(h, L"Opacity", T_DOUBLE, Num(s.opacity / 100.0));
+}
+
+// ------------------------------------------------------------------ подписка на дерево
+class Watcher : public IVisualTreeServiceCallback2
+{
+    LONG refs = 1;
+public:
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) override
+    {
+        if (riid == IID_IUnknown || riid == IID_IVTSCallback || riid == IID_IVTSCallback2) { *ppv = this; AddRef(); return S_OK; }
+        *ppv = nullptr; return E_NOINTERFACE;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return InterlockedIncrement(&refs); }
+    ULONG STDMETHODCALLTYPE Release() override { return InterlockedDecrement(&refs); }   // живёт до выгрузки Проводника
+
+    HRESULT STDMETHODCALLTYPE OnVisualTreeChange(ParentChildRelation rel, VisualElement el, VisualMutationType m) override
+    {
+        try { Handle(rel, el, m); } catch (...) { Log(L"Исключение в обработчике"); }
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE OnElementStateChanged(InstanceHandle, VisualElementState, LPCWSTR) override { return S_OK; }
+
+    static void Handle(const ParentChildRelation& rel, const VisualElement& el, VisualMutationType m)
+    {
+        EnterCriticalSection(&g_lock);
+        if (m == Remove)
+        {
+            g_tree.erase(el.Handle);
+            g_applied.erase(el.Handle);
+        }
+        else
+        {
+            Node n;
+            n.parent = rel.Parent;
+            n.type = el.Type ? el.Type : L"";
+            n.name = el.Name ? el.Name : L"";
+            g_tree[el.Handle] = n;
+            int k = Kind(n, rel.Parent);
+            if (k)
+            {
+                Log(L"Найден %ls (%ls), применяю стиль", n.name.c_str(), n.type.c_str());
+                Style s = g_style;
+                Apply(el.Handle, k, s);
+            }
+        }
+        LeaveCriticalSection(&g_lock);
+    }
+};
+static Watcher g_watcher;
+
+static DWORD WINAPI WatchThread(LPVOID)
+{
+    CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    ReadStyle();
+    HRESULT hr = g_vts->AdviseVisualTreeChange(&g_watcher);
+    Log(L"AdviseVisualTreeChange = 0x%08X", (unsigned)hr);
+    for (;;)
+    {
+        WaitForSingleObject(g_reload, INFINITE);
+        Log(L"Перечитываю настройки");
+        ReadStyle();
+        // Повторная подписка заново присылает всё дерево — так стиль применяется (или снимается) на UI-потоке.
+        hr = g_vts->UnadviseVisualTreeChange(&g_watcher);
+        EnterCriticalSection(&g_lock); g_tree.clear(); LeaveCriticalSection(&g_lock);
+        hr = g_vts->AdviseVisualTreeChange(&g_watcher);
+        Log(L"Переподписка = 0x%08X", (unsigned)hr);
+    }
+}
+
+// ------------------------------------------------------------------ COM-объект, который создаёт Проводник
+class Tap : public IObjectWithSite
+{
+    LONG refs = 1;
+    IUnknown* site = nullptr;
+public:
+    virtual ~Tap() { if (site) site->Release(); }
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) override
+    {
+        if (riid == IID_IUnknown || riid == IID_IObjectWithSite) { *ppv = this; AddRef(); return S_OK; }
+        *ppv = nullptr; return E_NOINTERFACE;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return InterlockedIncrement(&refs); }
+    ULONG STDMETHODCALLTYPE Release() override { LONG r = InterlockedDecrement(&refs); if (!r) delete this; return r; }
+
+    HRESULT STDMETHODCALLTYPE SetSite(IUnknown* s) override
+    {
+        if (site) site->Release();
+        site = s;
+        if (!s) return S_OK;
+        s->AddRef();
+
+        IXamlDiagnostics* diag = nullptr;
+        if (SUCCEEDED(s->QueryInterface(IID_IXamlDiag, (void**)&diag)) && diag)
+        {
+            BSTR init = nullptr;
+            if (SUCCEEDED(diag->GetInitializationData(&init)) && init)
+            {
+                g_ini = init;
+                SysFreeString(init);
+                size_t slash = g_ini.find_last_of(L"\\/");
+                g_log = (slash == std::wstring::npos ? L"" : g_ini.substr(0, slash + 1)) + L"tap.log";
+                WIN32_FILE_ATTRIBUTE_DATA fa;
+                if (GetFileAttributesExW(g_log.c_str(), GetFileExInfoStandard, &fa) && fa.nFileSizeLow > 256 * 1024) DeleteFileW(g_log.c_str());
+            }
+            diag->Release();
+        }
+        Log(L"Библиотека загружена в Проводник (pid %lu)", GetCurrentProcessId());
+
+        if (InterlockedExchange(&g_started, 1))
+        {
+            // Повторное подключение к уже настроенному Проводнику: просто перечитать настройки.
+            Log(L"Уже работаю — перечитываю настройки");
+            SetEvent(g_reload);
+            return S_OK;
+        }
+        HRESULT hr = s->QueryInterface(IID_IVTS3, (void**)&g_vts);
+        if (FAILED(hr) || !g_vts) { Log(L"Нет IVisualTreeService3: 0x%08X", (unsigned)hr); g_started = 0; return hr; }
+        g_reload = CreateEventW(nullptr, FALSE, FALSE, L"Local\\TrayKitTapReload");
+        // Подписываться прямо здесь нельзя — Проводник ждёт возврата из SetSite, получится взаимоблокировка.
+        HANDLE t = CreateThread(nullptr, 0, WatchThread, nullptr, 0, nullptr);
+        if (t) CloseHandle(t);
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE GetSite(REFIID riid, void** ppv) override
+    {
+        if (!site) { *ppv = nullptr; return E_FAIL; }
+        return site->QueryInterface(riid, ppv);
+    }
+};
+
+class Factory : public IClassFactory
+{
+public:
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) override
+    {
+        if (riid == IID_IUnknown || riid == IID_IClassFactory) { *ppv = this; return S_OK; }
+        *ppv = nullptr; return E_NOINTERFACE;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return 2; }
+    ULONG STDMETHODCALLTYPE Release() override { return 1; }
+    HRESULT STDMETHODCALLTYPE CreateInstance(IUnknown* outer, REFIID riid, void** ppv) override
+    {
+        if (outer) return CLASS_E_NOAGGREGATION;
+        Tap* t = new Tap();
+        HRESULT hr = t->QueryInterface(riid, ppv);
+        t->Release();
+        return hr;
+    }
+    HRESULT STDMETHODCALLTYPE LockServer(BOOL) override { return S_OK; }
+};
+static Factory g_factory;
+
+extern "C" HRESULT WINAPI DllGetClassObject(REFCLSID clsid, REFIID riid, void** ppv)
+{
+    if (clsid != CLSID_TrayKitTap) return CLASS_E_CLASSNOTAVAILABLE;
+    return g_factory.QueryInterface(riid, ppv);
+}
+
+// Выгружать нельзя: колбэки и поток живут, пока жив Проводник.
+extern "C" HRESULT WINAPI DllCanUnloadNow() { return S_FALSE; }
+
+BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID)
+{
+    if (reason == DLL_PROCESS_ATTACH)
+    {
+        g_module = h;
+        InitializeCriticalSection(&g_lock);
+        DisableThreadLibraryCalls(h);
+        // Держим ссылку на себя, чтобы библиотеку не выгрузили вместе с объектом.
+        HMODULE self;
+        GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, (LPCWSTR)&DllCanUnloadNow, &self);
+    }
+    return TRUE;
+}

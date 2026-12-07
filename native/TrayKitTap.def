@@ -1,0 +1,4 @@
+LIBRARY TrayKitTap
+EXPORTS
+    DllGetClassObject PRIVATE
+    DllCanUnloadNow PRIVATE

@@ -87,6 +87,7 @@ namespace TrayKit
                 new DiskModule(),
                 new ClipModule(),
                 new TaskbarModule(),
+                new TaskbarStyleModule(),
             };
             fallback = new TrayIcon();
             // Сразу показываем иконку «TK»: открытие датчиков может занять несколько секунд.
