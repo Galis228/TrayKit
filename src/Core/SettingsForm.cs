@@ -245,6 +245,7 @@ namespace TrayKit
             p.Choice("General.Font", "Шрифт цифр в трее", fonts, fonts, "Segoe UI");
             p.Bool("General.TransparentBack", "Прозрачный фон иконок", true);
             p.Color("General.BackColor", "Цвет фона иконок", Color.FromArgb(0x20, 0x20, 0x20));
+            p.Choice("General.LeftClick", "Левый клик по иконке", new[] { "panel", "menu" }, new[] { "Графическая панель", "Обычное меню" }, "panel");
             p.Choice("General.Theme", "Тема меню", new[] { "auto", "dark", "light" }, new[] { "Как в Windows", "Тёмная", "Светлая" }, "auto");
             p.Bool("General.Osd", "Всплывающие подсказки на экране (Caps Lock, микрофон и т.п.)", true);
 

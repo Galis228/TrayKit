@@ -91,6 +91,34 @@ namespace TrayKit
             items.Add(m);
         }
 
+        public override void Flyout(FPage p)
+        {
+            string sub = "";
+            try
+            {
+                var sys = new DriveInfo(System.IO.Path.GetPathRoot(Environment.SystemDirectory));
+                sub = sys.Name.TrimEnd('\\') + " " + (sys.AvailableFreeSpace / 1073741824.0).ToString("0") + " ГБ своб.";
+            }
+            catch { }
+            p.Tile("\uEDA2", "Диски", sub, false, null, pg =>
+            {
+                foreach (var d in DriveInfo.GetDrives())
+                {
+                    try
+                    {
+                        if (d.DriveType != DriveType.Fixed || !d.IsReady) continue;
+                        string root = d.Name;
+                        pg.Item(d.Name.TrimEnd('\\') + (string.IsNullOrEmpty(d.VolumeLabel) ? "" : " " + d.VolumeLabel), () => System.Diagnostics.Process.Start("explorer.exe", root), false, "\uEDA2",
+                            (d.AvailableFreeSpace / 1073741824.0).ToString("0") + " из " + (d.TotalSize / 1073741824.0).ToString("0") + " ГБ").CloseAfter = true;
+                    }
+                    catch { }
+                }
+                if (health.Count > 0) pg.Header("Состояние SSD");
+                foreach (var h in health) pg.Info(h);
+                pg.Item("Очистка диска", () => System.Diagnostics.Process.Start("cleanmgr.exe"), false, "\uE74D").CloseAfter = true;
+            });
+        }
+
         public override void Settings(Page p)
         {
             p.Int(K("MinGb"), "Предупреждать, если свободно меньше, ГБ", 1, 1000, 10);

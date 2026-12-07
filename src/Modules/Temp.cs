@@ -36,6 +36,9 @@ namespace TrayKit
         DateTime lastAcpi;
         double? acpiValue;
         bool hotNotified;
+        double? lastCpu, lastGpu;
+        string lastExtra = "";
+        bool lastThrottle;
 
         // История для графика: последний час.
         public readonly List<KeyValuePair<DateTime, double?[]>> History = new List<KeyValuePair<DateTime, double?[]>>();
@@ -150,6 +153,7 @@ namespace TrayKit
             }
             else gpuIcon.Visible = false;
 
+            lastCpu = cpu; lastGpu = gpu; lastExtra = extra.TrimStart(' ', '·'); lastThrottle = throttle;
             Record(cpu, gpu);
 
             if (B("HotNotify", false))
@@ -254,6 +258,16 @@ namespace TrayKit
         public override void Menu(ToolStripItemCollection items)
         {
             items.Add(Ui.Item("График температур…", () => new TempGraph(this).Show()));
+        }
+
+        public override void Flyout(FPage p)
+        {
+            int hot = I("HotThreshold", 85, 40, 120);
+            Action graph = () => new TempGraph(this).Show();
+            Color cc = lastCpu >= hot ? C("HotColor", DefHot) : lastThrottle ? C("ThrottleColor", DefThrottle) : C("CpuColor", DefCpu);
+            p.Stat("CPU", Fmt(lastCpu) + "°", cc, lastThrottle ? "троттлинг" : lastExtra, graph);
+            p.Stat("GPU", Native.OnAc || B("GpuOnBattery", false) ? Fmt(lastGpu) + "°" : "—", lastGpu >= hot ? C("HotColor", DefHot) : C("GpuColor", DefGpu),
+                gpuMax > 0 ? "макс. сегодня " + Math.Round(gpuMax) + "°" : "", graph);
         }
 
         public override void Settings(Page p)

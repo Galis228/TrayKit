@@ -96,6 +96,29 @@ namespace TrayKit
             items.Add(x);
         }
 
+        public override void Flyout(FPage p)
+        {
+            string sub = "Выкл";
+            if (end.HasValue)
+            {
+                var left = end.Value - DateTime.Now;
+                sub = (pomodoro ? label + " · " : "") + (int)Math.Max(0, left.TotalMinutes) + ":" + Math.Max(0, left.Seconds).ToString("00");
+            }
+            p.Tile("\uE916", "Таймер", sub, end.HasValue, end.HasValue ? (Action)StopTimer : null, pg =>
+            {
+                if (end.HasValue) pg.Item("Остановить", () => StopTimer(), false, "\uE71A");
+                foreach (int m in new[] { 5, 10, 15, 25, 45, 60 }) { int mm = m; pg.Item(m + " мин", () => { pomodoro = false; StartTimer(mm, "Таймер " + mm + " мин"); }, false, "\uE916").CloseAfter = true; }
+                pg.Header("Помодоро");
+                pg.Item("Работа " + I("PomoWork", 25, 1, 120) + " / перерыв " + I("PomoShort", 5, 1, 30) + " мин", () =>
+                {
+                    pomodoro = true; isBreak = false; pomoCount = 0;
+                    StartTimer(I("PomoWork", 25, 1, 120), "Работа");
+                }, pomodoro).CloseAfter = true;
+            });
+            var t = p.Tile("\uE72E", "Чистка", "клавиатура " + I("LockSec", 30, 5, 300) + " с", false, () => new KeyboardLock(I("LockSec", 30, 5, 300)).Show());
+            t.CloseAfter = true;
+        }
+
         public override void Settings(Page p)
         {
             p.Header("Таймер");

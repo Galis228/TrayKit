@@ -99,6 +99,66 @@ namespace TrayKit
             }
         }
 
+        List<MonitorCtl> mons;
+        List<int> ratesCached;
+
+        public override void FlyoutClosed() { ReleaseMonitors(); }
+
+        void ReleaseMonitors()
+        {
+            if (mons != null) foreach (var m in mons) if (m.Physical != IntPtr.Zero) Brightness.DestroyPhysicalMonitor(m.Physical);
+            mons = null;
+        }
+
+        public override void Flyout(FPage p)
+        {
+            if (p.Fresh || mons == null) { ReleaseMonitors(); try { mons = Brightness.List(); } catch { mons = new List<MonitorCtl>(); } ratesCached = Display.Rates(); }
+            if (mons.Count > 0)
+            {
+                var m0 = mons[0];
+                p.Slider("\uE706", null, m0.Min, m0.Max, m0.Value, v => { m0.Value = v; m0.SetAsync(v); });
+            }
+            if (mons.Count > 1)
+                p.Tile("\uE7F4", "Мониторы", mons.Count + " шт.", false, null, pg =>
+                {
+                    foreach (var m in mons) { var mm = m; pg.Slider("\uE706", m.Name, m.Min, m.Max, m.Value, v => { mm.Value = v; mm.SetAsync(v); }); }
+                });
+
+            string mode = S("Warm", "off");
+            Action<string> set = v => { Cfg.Set(K("Warm"), v); Cfg.Save(); if (v != "off") Gamma.EnsureRange(); ApplyWarm(); };
+            p.Tile("\uE708", "Тёплый экран", mode == "schedule" ? S("WarmFrom", "21:00") + "–" + S("WarmTo", "07:00") : WarmNow ? "Вкл" : "Выкл", WarmNow,
+                () => set(WarmNow ? "off" : "on"),
+                pg =>
+                {
+                    string md = S("Warm", "off");
+                    pg.Item("Выключен", () => set("off"), md == "off");
+                    pg.Item("Включён", () => set("on"), md == "on");
+                    pg.Item("По расписанию", () => set("schedule"), md == "schedule", null, S("WarmFrom", "21:00") + "–" + S("WarmTo", "07:00"));
+                    pg.Header("Оттенок");
+                    foreach (int k in new[] { 5000, 4000, 3400, 2800 })
+                    {
+                        int kk = k;
+                        pg.Item(k + " K" + (k == 5000 ? " — слабый" : k == 2800 ? " — сильный" : ""), () => { Cfg.Set(K("WarmK"), kk); Cfg.Save(); ApplyWarm(); }, I("WarmK", 4000, 2500, 6500) == k);
+                    }
+                });
+
+            if (ratesCached != null && ratesCached.Count > 1)
+            {
+                int cur = Display.Current();
+                p.Tile("\uE7F4", "Частота", cur + " Гц", false, null, pg =>
+                {
+                    int c = Display.Current();
+                    foreach (int r in Display.Rates()) { int rr = r; pg.Item(r + " Гц", () => Display.Set(rr), r == c); }
+                    pg.Header("Автоматически");
+                    pg.Item("Макс. от сети, " + I("HzBattery", 60, 30, 500) + " Гц на батарее", () =>
+                    {
+                        Cfg.Set(K("AutoHz"), !B("AutoHz", false)); Cfg.Save();
+                        if (B("AutoHz", false)) Display.ApplyForPower(Native.OnAc, I("HzBattery", 60, 30, 500));
+                    }, B("AutoHz", false));
+                });
+            }
+        }
+
         public override void Settings(Page p)
         {
             p.Header("Тёплый экран");

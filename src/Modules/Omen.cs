@@ -109,6 +109,29 @@ namespace TrayKit
             items.Add(m);
         }
 
+        bool? maxCached;
+        int[] rpmCached;
+
+        public override void Flyout(FPage p)
+        {
+            if (!HpWmi.Available) return;
+            if (p.Fresh) { maxCached = HpWmi.MaxFan; rpmCached = HpWmi.FanRpm(); }
+            string cur = S("Mode", "");
+            int ci = Array.IndexOf(ModeIds, cur);
+            p.Tile("\uE945", "Режим OMEN", ci >= 0 ? ModeNames[ci] : "не выбран", cur == "performance", null, pg =>
+            {
+                string c = S("Mode", "");
+                for (int i = 0; i < ModeIds.Length; i++) { string id = ModeIds[i]; pg.Item(ModeNames[i], () => SetMode(id, true), c == id); }
+                pg.Header("Вентиляторы");
+                bool? mx = HpWmi.MaxFan;
+                pg.Item("Максимальные обороты", () => { HpWmi.MaxFan = mx != true; maxCached = mx != true; }, mx == true);
+                var r = HpWmi.FanRpm();
+                if (r != null) pg.Info("CPU " + r[0] + " · GPU " + r[1] + " об/мин", "\uE7AD");
+            });
+            p.Tile("\uE7AD", "Макс. обороты", rpmCached != null ? (Math.Max(rpmCached[0], rpmCached[1]) + " об/мин") : (maxCached == true ? "Вкл" : "Выкл"), maxCached == true,
+                () => { bool v = maxCached != true; HpWmi.MaxFan = v; maxCached = v; Osd.Show("Максимальные обороты: " + (v ? "вкл" : "выкл")); });
+        }
+
         public override void Settings(Page p)
         {
             if (!HpWmi.Available)

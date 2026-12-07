@@ -13,7 +13,7 @@ namespace TrayKit
     {
         readonly NotifyIcon ni;
         string key, tip;
-        public Action Click;        // левый клик; null — показать меню
+        public Action Click;        // левый клик; null — открыть панель
 
         public TrayIcon()
         {
@@ -21,7 +21,9 @@ namespace TrayKit
             ni.MouseClick += (o, e) =>
             {
                 if (e.Button != MouseButtons.Left) return;
-                if (Click != null) Click(); else App.ShowMenu(ni);
+                if (Click != null) Click();
+                else if (Cfg.Get("General.LeftClick", "panel") == "menu") App.ShowMenu(ni);
+                else FlyoutForm.Toggle();
             };
         }
 

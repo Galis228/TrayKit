@@ -19,6 +19,7 @@ namespace TrayKit
         List<NetworkInterface> nics = new List<NetworkInterface>();
         DateTime nicsAt, prevAt;
         long prevRx = -1, prevTx = -1;
+        double lastDown, lastUp;
         static readonly Color DefDown = Color.FromArgb(0x4D, 0xD0, 0xE1), DefUp = Color.FromArgb(0xFF, 0xAB, 0x91);
 
         public NetModule() { icon = NewIcon(); }
@@ -60,6 +61,7 @@ namespace TrayKit
                 up = Math.Max(0, (tx - prevTx) / secs);
             }
             prevRx = rx; prevTx = tx; prevAt = now;
+            lastDown = down; lastUp = up;
 
             string tip = "Сеть ↓ " + Long(down) + "  ↑ " + Long(up);
             switch (S("Mode", "down"))
@@ -87,6 +89,11 @@ namespace TrayKit
             double kb = b / 1024;
             if (kb < 1000) return kb.ToString("0", CultureInfo.InvariantCulture) + " КБ/с";
             return (kb / 1024).ToString("0.00", CultureInfo.InvariantCulture) + " МБ/с";
+        }
+
+        public override void Flyout(FPage p)
+        {
+            p.Stat("Сеть", "↓ " + Short(lastDown), C("DownColor", DefDown), "↑ " + Short(lastUp), () => System.Diagnostics.Process.Start("ms-settings:network-status"));
         }
 
         public override void Settings(Page p)

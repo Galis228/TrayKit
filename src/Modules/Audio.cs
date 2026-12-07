@@ -71,6 +71,25 @@ namespace TrayKit
             }
         }
 
+        List<Audio.Device> outsCached = new List<Audio.Device>();
+
+        public override void Flyout(FPage p)
+        {
+            bool? muted = Audio.MicMuted();
+            if (muted != null)
+                p.Tile("\uE720", "Микрофон", muted.Value ? "Выключен" : "Включён", !muted.Value, () => ToggleMic());
+            if (p.Fresh) outsCached = Audio.Outputs();
+            if (outsCached.Count > 0)
+            {
+                var def = outsCached.Find(d => d.IsDefault);
+                p.Tile("\uE767", "Звук", def != null ? def.Name : "", false, null, pg =>
+                {
+                    foreach (var d in Audio.Outputs()) { string id = d.Id; pg.Item(d.Name, () => { Audio.SetDefault(id); outsCached = Audio.Outputs(); }, d.IsDefault, "\uE7F5"); }
+                    pg.Item("Микшер громкости", () => System.Diagnostics.Process.Start("ms-settings:apps-volume"), false, "\uE713").CloseAfter = true;
+                });
+            }
+        }
+
         public override void Settings(Page p)
         {
             p.Hotkey(K("MicHotkey"), "Горячая клавиша микрофона", "Ctrl+Alt+M");

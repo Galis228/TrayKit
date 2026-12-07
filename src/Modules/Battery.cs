@@ -18,6 +18,10 @@ namespace TrayKit
 
         readonly TrayIcon icon;
         bool lowNotified;
+        bool hasBattery, lastAc;
+        double lastPct;
+        double? lastRate;
+        Color lastColor = Color.White;
         static readonly Color DefNorm = Color.FromArgb(0xE0, 0xE0, 0xE0), DefCharge = Color.FromArgb(0x81, 0xC7, 0x84), DefLow = Color.FromArgb(0xFF, 0x52, 0x52);
 
         public BatteryModule() { icon = NewIcon(); }
@@ -63,6 +67,7 @@ namespace TrayKit
             if (rate.HasValue && Math.Abs(rate.Value) >= 0.05) tip += "\n" + (rate.Value < 0 ? "разряд " : "заряд ") + Math.Abs(rate.Value).ToString("0.0", CultureInfo.InvariantCulture) + " Вт";
             if (left.HasValue && !ac) tip += " · осталось " + (int)left.Value.TotalHours + " ч " + left.Value.Minutes + " мин";
             if (wear.HasValue) tip += "\nизнос " + Math.Round(wear.Value) + " %";
+            hasBattery = true; lastAc = ac; lastPct = pct; lastRate = rate; lastColor = c;
             if (B("ShowIcon", true)) icon.Set(text, c, tip); else icon.Visible = false;
 
             if (!ac && pct <= low && !lowNotified && B("LowNotify", true))
@@ -96,6 +101,34 @@ namespace TrayKit
                 }
                 items.Add(modes);
             }
+        }
+
+        public override void Flyout(FPage p)
+        {
+            if (hasBattery)
+            {
+                string sub = lastRate.HasValue && Math.Abs(lastRate.Value) >= 0.05
+                    ? (lastRate.Value < 0 ? "−" : "+") + Math.Abs(lastRate.Value).ToString("0.0", CultureInfo.InvariantCulture) + " Вт"
+                    : lastAc ? "от сети" : "";
+                p.Stat("Батарея", Math.Round(lastPct) + " %", lastColor, sub, () => System.Diagnostics.Process.Start("ms-settings:batterysaver"));
+            }
+            Guid? overlay = PowerPlans.Overlay();
+            string cur = null;
+            if (overlay.HasValue) foreach (var o in PowerPlans.Overlays) if (o.Key == overlay.Value) cur = o.Value;
+            if (cur == null) { Guid a = PowerPlans.Active(); foreach (var pl in PowerPlans.List()) if (pl.Key == a) cur = pl.Value; }
+            p.Tile("\uEBA8", "Питание", cur ?? "", false, null, pg =>
+            {
+                Guid? ov = PowerPlans.Overlay();
+                if (ov.HasValue)
+                {
+                    pg.Header("Режим питания");
+                    foreach (var m in PowerPlans.Overlays) { Guid g = m.Key; pg.Item(m.Value, () => PowerPlans.SetOverlay(g), g == ov.Value); }
+                }
+                pg.Header("Схема питания");
+                Guid act = PowerPlans.Active();
+                foreach (var pl in PowerPlans.List()) { Guid g = pl.Key; pg.Item(pl.Value, () => PowerPlans.SetActive(g), g == act); }
+                pg.Item("Параметры питания Windows", () => System.Diagnostics.Process.Start("ms-settings:powersleep"), false, "\uE713").CloseAfter = true;
+            });
         }
 
         public override void Settings(Page p)

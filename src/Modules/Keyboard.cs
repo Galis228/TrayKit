@@ -118,6 +118,39 @@ namespace TrayKit
             return b;
         }
 
+        bool? blCached;
+
+        public override void Flyout(FPage p)
+        {
+            if (!HpWmi.Available) return;
+            if (p.Fresh) blCached = HpWmi.Backlight;
+            if (hasColors == null) hasColors = HpWmi.ColorTable() != null;
+            Action<FPage> colors = null;
+            if (hasColors == true)
+                colors = pg =>
+                {
+                    pg.Item("Мои цвета зон", () => { HpWmi.SetColors(Zones()); HpWmi.Backlight = true; blCached = true; }, false, "\uE790");
+                    pg.Header("Один цвет для всей клавиатуры");
+                    Color cur = C("Zone0", DefZones[0]);
+                    bool same = true;
+                    for (int z = 1; z < 4; z++) if (C("Zone" + z, DefZones[z]).ToArgb() != cur.ToArgb()) same = false;
+                    for (int i = 0; i < Presets.Length; i++)
+                    {
+                        Color c = Presets[i];
+                        var it = pg.Item(PresetNames[i], () =>
+                        {
+                            HpWmi.SetColors(new[] { c, c, c, c });
+                            HpWmi.Backlight = true; blCached = true;
+                            for (int z = 0; z < 4; z++) Cfg.Set(K("Zone" + z), c);
+                            Cfg.Save();
+                        }, same && c.ToArgb() == cur.ToArgb());
+                        it.Swatch = c;
+                    }
+                };
+            p.Tile("\uE765", "Подсветка", blCached == true ? "Вкл" : blCached == false ? "Выкл" : "", blCached == true,
+                () => { bool v = blCached != true; HpWmi.Backlight = v; blCached = v; autoOff = false; }, colors);
+        }
+
         public override void Settings(Page p)
         {
             if (!HpWmi.Available)

@@ -14,6 +14,7 @@ namespace TrayKit
 
         readonly TrayIcon cpuIcon, ramIcon;
         readonly CpuMeter meter = new CpuMeter();
+        double lastCpu; uint lastRam; string ramText = "";
         static readonly Color DefCpu = Color.FromArgb(0xFF, 0xD5, 0x4F), DefRam = Color.FromArgb(0xCE, 0x93, 0xD8), DefHigh = Color.FromArgb(0xFF, 0x52, 0x52);
 
         public LoadModule() { cpuIcon = NewIcon(); ramIcon = NewIcon(); }
@@ -26,6 +27,10 @@ namespace TrayKit
             if (sec % interval != 0) return;
             int high = I("High", 90, 50, 100);
             double cpu = meter.Sample();
+            lastCpu = cpu;
+            var mem = Native.Memory();
+            lastRam = mem.dwMemoryLoad;
+            ramText = ((mem.ullTotalPhys - mem.ullAvailPhys) / 1073741824.0).ToString("0.0", CultureInfo.InvariantCulture) + " из " + (mem.ullTotalPhys / 1073741824.0).ToString("0", CultureInfo.InvariantCulture) + " ГБ";
 
             if (B("ShowCpu", true))
                 cpuIcon.Set(Pct(cpu), cpu >= high ? C("HighColor", DefHigh) : C("CpuColor", DefCpu), "Загрузка CPU: " + Math.Round(cpu) + " %");
@@ -47,6 +52,14 @@ namespace TrayKit
         public override void Menu(ToolStripItemCollection items)
         {
             items.Add(Ui.Item("Диспетчер задач", () => System.Diagnostics.Process.Start("taskmgr.exe")));
+        }
+
+        public override void Flyout(FPage p)
+        {
+            int high = I("High", 90, 50, 100);
+            Action tm = () => System.Diagnostics.Process.Start("taskmgr.exe");
+            p.Stat("Процессор", Math.Round(lastCpu) + " %", lastCpu >= high ? C("HighColor", DefHigh) : C("CpuColor", DefCpu), "загрузка", tm);
+            p.Stat("Память", lastRam + " %", lastRam >= high ? C("HighColor", DefHigh) : C("RamColor", DefRam), ramText, tm);
         }
 
         public override void Settings(Page p)

@@ -80,6 +80,22 @@ namespace TrayKit
             items.Add(m);
         }
 
+        public override void Flyout(FPage p)
+        {
+            p.Tile("\uE8C8", "Буфер обмена", history.Count == 0 ? "пусто" : history.Count + " зап.", false, null, pg =>
+            {
+                if (history.Count == 0) pg.Info("Пока пусто");
+                foreach (var h in history)
+                {
+                    string text = h;
+                    string title = h.Replace("\r", " ").Replace("\n", " ").Replace("\t", " ").Trim();
+                    if (title.Length > 48) title = title.Substring(0, 48) + "…";
+                    pg.Item(title, () => { ignore = text; Clipboard.SetText(text); Osd.Show("Скопировано"); }).CloseAfter = true;
+                }
+                if (history.Count > 0) pg.Item("Очистить историю", () => history.Clear(), false, "\uE74D");
+            });
+        }
+
         public override void Settings(Page p)
         {
             p.Int(K("Max"), "Сколько записей хранить", 5, 100, 20);

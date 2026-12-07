@@ -53,6 +53,10 @@ namespace TrayKit
         // Пункты контекстного меню (вызывается при каждом открытии меню).
         public virtual void Menu(ToolStripItemCollection items) { }
 
+        // Содержимое графической панели (плитки, показатели, ползунки).
+        public virtual void Flyout(FPage p) { }
+        public virtual void FlyoutClosed() { }
+
         // Страница в окне настроек.
         public virtual void Settings(Page p) { }
 

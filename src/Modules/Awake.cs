@@ -80,6 +80,20 @@ namespace TrayKit
             items.Add(m);
         }
 
+        public override void Flyout(FPage p)
+        {
+            p.Tile("\uE7F8", "Не засыпать", active ? (until.HasValue ? "до " + until.Value.ToString("HH:mm") : "Вкл") : "Выкл", active,
+                () => { if (active) Off(); else On(null); },
+                pg =>
+                {
+                    pg.Item("Выключено", () => Off(), !active);
+                    pg.Item("Пока не отключу", () => On(null), active && !until.HasValue);
+                    foreach (int h in new[] { 1, 2, 4, 8 }) { int hh = h; pg.Item(h + " ч", () => On(TimeSpan.FromHours(hh)), false, "\uE916"); }
+                    pg.Header("Дополнительно");
+                    pg.Item("Не выключать экран", () => { Cfg.Set(K("Display"), !B("Display", false)); Cfg.Save(); if (active) Apply(); }, B("Display", false));
+                });
+        }
+
         public override void Settings(Page p)
         {
             p.Bool(K("Display"), "Также не выключать экран", false);

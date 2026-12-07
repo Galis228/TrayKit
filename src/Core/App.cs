@@ -31,6 +31,7 @@ namespace TrayKit
 
         public static void OpenSettings(string moduleId) { ctx.ShowSettings(moduleId); }
         public static void Reload() { ctx.Reload(); }
+        public static void Exit() { ctx.ExitThread(); }
         public static void Init(TrayApp c) { ctx = c; }
 
         public static T Get<T>() where T : Module
@@ -168,6 +169,7 @@ namespace TrayKit
                 if (items.Count > before && !(items[items.Count - 1] is ToolStripSeparator))
                     items.Add(new ToolStripSeparator());
             }
+            items.Add(Ui.Item("Панель TrayKit", () => FlyoutForm.Toggle()));
             items.Add(Ui.Item("Настройки…", () => ShowSettings(null)));
             items.Add(Ui.Item("Выход", () => ExitThread()));
             foreach (ToolStripItem it in items)
