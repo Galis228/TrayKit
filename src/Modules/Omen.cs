@@ -18,7 +18,7 @@ namespace TrayKit
         static readonly string[] ModeIds = { "default", "performance", "cool" };
         static readonly string[] ModeNames = { "Сбалансированный", "Производительность", "Тихий/холодный" };
 
-        public OmenModule() { icon = NewIcon(); }
+        public OmenModule() { icon = NewIcon("Обороты вентиляторов"); }
 
         protected override void Start()
         {

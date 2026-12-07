@@ -514,8 +514,15 @@ namespace TrayKit
             {
                 bar = new FBar { Title = "TrayKit", Key = "bar:main", Section = -1 };
                 foreach (var m in App.Modules)
-                    if (m.Running)
+                    if (m.Running || m.FlyoutWhenDisabled)
                         try { m.Flyout(p); } catch (Exception ex) { Log.Write(m.Id + ".Flyout", ex); }
+                var icons = App.AllIcons().ToList();
+                if (icons.Count > 0)
+                    p.Tile("\uE8A9", "Иконки", icons.Count(i => i.Allowed) + " из " + icons.Count, false, null, pg =>
+                    {
+                        pg.Header("Показывать в трее");
+                        foreach (var i in App.AllIcons()) { var ii = i; pg.Item(i.Name, () => App.ToggleIcon(ii), i.Allowed); }
+                    });
                 if (p.Nodes.Count == 0) p.Info("Включите модули в настройках");
             }
             else

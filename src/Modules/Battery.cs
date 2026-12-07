@@ -24,7 +24,7 @@ namespace TrayKit
         Color lastColor = Color.White;
         static readonly Color DefNorm = Color.FromArgb(0xE0, 0xE0, 0xE0), DefCharge = Color.FromArgb(0x81, 0xC7, 0x84), DefLow = Color.FromArgb(0xFF, 0x52, 0x52);
 
-        public BatteryModule() { icon = NewIcon(); }
+        public BatteryModule() { icon = NewIcon("Батарея"); }
 
         public override void Tick(int sec)
         {

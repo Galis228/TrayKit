@@ -19,7 +19,7 @@ namespace TrayKit
         readonly List<string> health = new List<string>();
         int lastCheck = -100000;
 
-        public DiskModule() { icon = NewIcon(); }
+        public DiskModule() { icon = NewIcon("Предупреждения о дисках"); }
 
         protected override void Start() { lastCheck = -100000; warned.Clear(); }
 

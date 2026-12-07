@@ -47,7 +47,7 @@ namespace TrayKit
         double cpuMin = double.MaxValue, cpuMax, gpuMin = double.MaxValue, gpuMax;
         DateTime lastLogWrite;
 
-        public TempModule() { cpuIcon = NewIcon(); gpuIcon = NewIcon(); }
+        public TempModule() { cpuIcon = NewIcon("Температура CPU"); gpuIcon = NewIcon("Температура GPU"); }
 
         static readonly Color DefCpu = Color.FromArgb(0x4F, 0xC3, 0xF7), DefGpu = Color.FromArgb(0x81, 0xC7, 0x84),
             DefHot = Color.FromArgb(0xFF, 0x52, 0x52), DefThrottle = Color.FromArgb(0xFF, 0xB7, 0x4D);

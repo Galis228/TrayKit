@@ -16,7 +16,7 @@ namespace TrayKit
         bool active;
         DateTime? until;
 
-        public AwakeModule() { icon = NewIcon(); }
+        public AwakeModule() { icon = NewIcon("Не засыпать"); }
 
         protected override void Start() { if (B("Remember", false) && B("Active", false)) On(null); }
         protected override void Stop() { Off(false); }

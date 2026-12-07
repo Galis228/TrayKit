@@ -20,7 +20,7 @@ namespace TrayKit
         bool pomodoro, isBreak;
         int pomoCount;
 
-        public ToolsModule() { icon = NewIcon(); }
+        public ToolsModule() { icon = NewIcon("Таймер"); }
 
         protected override void Stop() { end = null; }
 

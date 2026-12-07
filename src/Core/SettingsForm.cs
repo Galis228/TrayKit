@@ -246,6 +246,12 @@ namespace TrayKit
             p.Bool("General.TransparentBack", "Прозрачный фон иконок", true);
             p.Color("General.BackColor", "Цвет фона иконок", Color.FromArgb(0x20, 0x20, 0x20));
             p.Choice("General.LeftClick", "Левый клик по иконке", new[] { "panel", "menu" }, new[] { "Графическая панель", "Обычное меню" }, "panel");
+            p.Header("Иконки в трее");
+            foreach (var m in App.Modules)
+                foreach (var i in m.Icons)
+                    p.Bool("Icon." + i.Key, i.Name + "  (" + m.Title + ")", true);
+            p.Note("Иконка показывается, только если её модуль включён.");
+            p.Header("Оформление");
             p.Choice("General.Theme", "Тема меню", new[] { "auto", "dark", "light" }, new[] { "Как в Windows", "Тёмная", "Светлая" }, "auto");
             p.Bool("General.Osd", "Всплывающие подсказки на экране (Caps Lock, микрофон и т.п.)", true);
 

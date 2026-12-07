@@ -35,12 +35,15 @@ namespace TrayKit
 
         // Иконки создаются в конструкторе модуля (см. App: порядок важен).
         readonly System.Collections.Generic.List<TrayIcon> icons = new System.Collections.Generic.List<TrayIcon>();
-        protected TrayIcon NewIcon()
+        protected TrayIcon NewIcon(string name)
         {
-            var i = new TrayIcon();
+            var i = new TrayIcon(Id + "." + icons.Count, name);
             icons.Add(i);
             return i;
         }
+        public System.Collections.Generic.IList<TrayIcon> Icons { get { return icons; } }
+        // Модуль показывается в панели, даже когда выключен (чтобы его можно было включить оттуда).
+        public virtual bool FlyoutWhenDisabled { get { return false; } }
         public bool HasVisibleIcon { get { foreach (var i in icons) if (i.Visible) return true; return false; } }
         public void Dispose() { foreach (var i in icons) i.Dispose(); }
 

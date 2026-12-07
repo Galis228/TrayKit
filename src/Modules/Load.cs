@@ -17,7 +17,7 @@ namespace TrayKit
         double lastCpu; uint lastRam; string ramText = "";
         static readonly Color DefCpu = Color.FromArgb(0xFF, 0xD5, 0x4F), DefRam = Color.FromArgb(0xCE, 0x93, 0xD8), DefHigh = Color.FromArgb(0xFF, 0x52, 0x52);
 
-        public LoadModule() { cpuIcon = NewIcon(); ramIcon = NewIcon(); }
+        public LoadModule() { cpuIcon = NewIcon("Загрузка CPU"); ramIcon = NewIcon("Память"); }
 
         protected override void Start() { meter.Sample(); }
 

@@ -14,9 +14,14 @@ namespace TrayKit
         readonly NotifyIcon ni;
         string key, tip;
         public Action Click;        // левый клик; null — открыть панель
+        public readonly string Key, Name;   // Key == null — служебная иконка, её нельзя скрыть
 
-        public TrayIcon()
+        // Пользователь может скрыть любую иконку (настройка Icon.<Key>).
+        public bool Allowed { get { return Key == null || Cfg.GetBool("Icon." + Key, true); } }
+
+        public TrayIcon(string key = null, string name = null)
         {
+            Key = key; Name = name;
             ni = new NotifyIcon { ContextMenuStrip = App.Menu };
             ni.MouseClick += (o, e) =>
             {
@@ -45,6 +50,7 @@ namespace TrayKit
 
         void SetLines(string[] lines, Color[] colors, string tooltip, string font)
         {
+            if (!Allowed) { Visible = false; return; }
             string k = App.StyleVersion + "|" + font + "|" + string.Join("\n", lines);
             foreach (var c in colors) k += "|" + c.ToArgb();
             if (k != key)

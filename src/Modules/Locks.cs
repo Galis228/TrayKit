@@ -17,7 +17,7 @@ namespace TrayKit
 
         public LocksModule()
         {
-            capsIcon = NewIcon(); numIcon = NewIcon();
+            capsIcon = NewIcon("Caps Lock"); numIcon = NewIcon("Num Lock");
             poll.Tick += (o, e) => Check();
             capsIcon.Click = () => Toggle(Keys.CapsLock);
             numIcon.Click = () => Toggle(Keys.NumLock);

@@ -34,6 +34,18 @@ namespace TrayKit
         public static void Exit() { ctx.ExitThread(); }
         public static void Init(TrayApp c) { ctx = c; }
 
+        public static IEnumerable<TrayIcon> AllIcons()
+        {
+            foreach (var m in Modules) if (m.Running) foreach (var i in m.Icons) yield return i;
+        }
+
+        public static void ToggleIcon(TrayIcon i)
+        {
+            Cfg.Set("Icon." + i.Key, !i.Allowed);
+            Cfg.Save();
+            Reload();
+        }
+
         public static T Get<T>() where T : Module
         {
             foreach (var m in Modules) { var t = m as T; if (t != null) return t; }
@@ -169,6 +181,9 @@ namespace TrayKit
                 if (items.Count > before && !(items[items.Count - 1] is ToolStripSeparator))
                     items.Add(new ToolStripSeparator());
             }
+            var ic = Ui.Sub("Иконки в трее");
+            foreach (var i in App.AllIcons()) { var ii = i; ic.DropDownItems.Add(Ui.Item(i.Name, () => App.ToggleIcon(ii), i.Allowed)); }
+            items.Add(ic);
             items.Add(Ui.Item("Панель TrayKit", () => FlyoutForm.Toggle()));
             items.Add(Ui.Item("Настройки…", () => ShowSettings(null)));
             items.Add(Ui.Item("Выход", () => ExitThread()));

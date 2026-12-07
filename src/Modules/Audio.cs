@@ -16,7 +16,7 @@ namespace TrayKit
         readonly TrayIcon icon;
         int hotkeyId;
 
-        public AudioModule() { icon = NewIcon(); }
+        public AudioModule() { icon = NewIcon("Микрофон"); }
 
         protected override void Start()
         {

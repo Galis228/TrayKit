@@ -22,7 +22,7 @@ namespace TrayKit
         double lastDown, lastUp;
         static readonly Color DefDown = Color.FromArgb(0x4D, 0xD0, 0xE1), DefUp = Color.FromArgb(0xFF, 0xAB, 0x91);
 
-        public NetModule() { icon = NewIcon(); }
+        public NetModule() { icon = NewIcon("Сеть"); }
 
         protected override void Start() { prevRx = prevTx = -1; nicsAt = DateTime.MinValue; }
 
