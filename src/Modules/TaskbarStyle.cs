@@ -126,7 +126,7 @@ namespace TrayKit
         static string PrepareDll()
         {
             string src = Path.Combine(Path.GetDirectoryName(Application.ExecutablePath), "native", "TrayKitTap.dll");
-            if (!File.Exists(src)) throw new Exception("Нет файла " + src + ". Скачайте проект целиком (папка native).");
+            if (!File.Exists(src)) Download(src);
             byte[] data = File.ReadAllBytes(src);
             string hash;
             using (var md5 = MD5.Create()) hash = BitConverter.ToString(md5.ComputeHash(data)).Replace("-", "").Substring(0, 8).ToLowerInvariant();
@@ -137,6 +137,31 @@ namespace TrayKit
             foreach (var old in Directory.GetFiles(dir, "TrayKitTap-*.dll"))
                 if (!string.Equals(old, dst, StringComparison.OrdinalIgnoreCase)) try { File.Delete(old); } catch { }
             return dst;
+        }
+
+        // Папки native может не быть: её не копировали старые версии автообновления. Берём библиотеку с GitHub.
+        static void Download(string dst)
+        {
+            string url = "https://raw.githubusercontent.com/" + Updater.Repo + "/" + Updater.Branch + "/native/TrayKitTap.dll";
+            Log.Trace("Стиль панели: скачиваю " + url);
+            try
+            {
+                System.Net.ServicePointManager.SecurityProtocol |= System.Net.SecurityProtocolType.Tls12;
+                Directory.CreateDirectory(Path.GetDirectoryName(dst));
+                string tmp = dst + ".tmp";
+                using (var wc = new System.Net.WebClient())
+                {
+                    wc.Headers[System.Net.HttpRequestHeader.UserAgent] = "TrayKit";
+                    wc.DownloadFile(url, tmp);
+                }
+                if (new FileInfo(tmp).Length < 10000) { File.Delete(tmp); throw new Exception("скачан неполный файл"); }
+                if (File.Exists(dst)) File.Delete(dst);
+                File.Move(tmp, dst);
+            }
+            catch (Exception ex)
+            {
+                throw new Exception("Нет файла " + dst + " и не удалось скачать его с GitHub (" + ex.Message + "). Скачайте его вручную: " + url);
+            }
         }
 
         void Inject()
