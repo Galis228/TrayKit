@@ -36,6 +36,7 @@ static std::wstring g_ini, g_log;
 static IVisualTreeService3* g_vts;
 static HANDLE g_reload;
 static volatile LONG g_started;
+static volatile LONG g_events;
 
 // ------------------------------------------------------------------ журнал
 static void Log(const wchar_t* fmt, ...)
@@ -125,12 +126,61 @@ static int Kind(const Node& n, InstanceHandle parent)
     return known ? 0 : k;   // предков не знаем — доверяем имени
 }
 
+static std::map<std::wstring, unsigned> g_propCache;   // номера свойств одинаковы для всех элементов
+
+static void FreeChain(unsigned sc, PropertyChainSource* src, unsigned pc, PropertyChainValue* val)
+{
+    for (unsigned i = 0; i < sc; i++)
+    {
+        SysFreeString(src[i].TargetType); SysFreeString(src[i].Name);
+        SysFreeString(src[i].SrcInfo.FileName); SysFreeString(src[i].SrcInfo.Hash);
+    }
+    for (unsigned i = 0; i < pc; i++)
+    {
+        SysFreeString(val[i].Type); SysFreeString(val[i].DeclaringType); SysFreeString(val[i].ValueType);
+        SysFreeString(val[i].ItemType); SysFreeString(val[i].Value); SysFreeString(val[i].PropertyName);
+    }
+    if (src) CoTaskMemFree(src);
+    if (val) CoTaskMemFree(val);
+}
+
+// GetPropertyIndex на многих сборках Windows отвечает E_INVALIDARG, пока у элемента не запрошена
+// цепочка значений свойств. Поэтому номер берём из самой цепочки (так же делает Windhawk).
+static bool g_chainLogged;
 static unsigned PropIndex(InstanceHandle h, const wchar_t* name)
 {
-    unsigned idx = 0;
-    HRESULT hr = g_vts->GetPropertyIndex(h, name, &idx);
-    if (FAILED(hr)) { Log(L"GetPropertyIndex(%ls) = 0x%08X", name, (unsigned)hr); return (unsigned)-1; }
-    return idx;
+    auto c = g_propCache.find(name);
+    if (c != g_propCache.end()) return c->second;
+
+    unsigned sc = 0, pc = 0, found = (unsigned)-1;
+    PropertyChainSource* src = nullptr;
+    PropertyChainValue* val = nullptr;
+    HRESULT hr = g_vts->GetPropertyValuesChain(h, &sc, &src, &pc, &val);
+    if (SUCCEEDED(hr))
+    {
+        for (unsigned i = 0; i < pc; i++)
+            if (val[i].PropertyName && wcscmp(val[i].PropertyName, name) == 0) { found = val[i].Index; break; }
+        if (found == (unsigned)-1 && !g_chainLogged)
+        {
+            g_chainLogged = true;
+            std::wstring names;
+            for (unsigned i = 0; i < pc && i < 80; i++) { if (val[i].PropertyName) names += val[i].PropertyName; names += L" "; }
+            Log(L"Свойства элемента (%u): %ls", pc, names.c_str());
+        }
+        FreeChain(sc, src, pc, val);
+    }
+    else Log(L"GetPropertyValuesChain = 0x%08X", (unsigned)hr);
+
+    if (found == (unsigned)-1)
+    {
+        unsigned idx = 0;
+        hr = g_vts->GetPropertyIndex(h, name, &idx);
+        if (SUCCEEDED(hr)) found = idx;
+        else { Log(L"Свойство %ls не найдено (0x%08X)", name, (unsigned)hr); return (unsigned)-1; }
+    }
+    Log(L"Свойство %ls = #%u", name, found);
+    g_propCache[name] = found;
+    return found;
 }
 
 // Создаёт значение по строке. Имена типов для простых значений в разных сборках Windows разные,
@@ -216,6 +266,7 @@ public:
 
     static void Handle(const ParentChildRelation& rel, const VisualElement& el, VisualMutationType m)
     {
+        InterlockedIncrement(&g_events);
         EnterCriticalSection(&g_lock);
         if (m == Remove)
         {
@@ -250,7 +301,13 @@ static DWORD WINAPI WatchThread(LPVOID)
     Log(L"AdviseVisualTreeChange = 0x%08X", (unsigned)hr);
     for (;;)
     {
-        WaitForSingleObject(g_reload, INFINITE);
+        // Раз в минуту пишем, сколько изменений дерева пришло, — чтобы видеть, не грузим ли мы Проводник.
+        if (WaitForSingleObject(g_reload, 60000) == WAIT_TIMEOUT)
+        {
+            LONG n = InterlockedExchange(&g_events, 0);
+            if (n) Log(L"Изменений дерева за минуту: %ld", n);
+            continue;
+        }
         Log(L"Перечитываю настройки");
         ReadStyle();
         // Повторная подписка заново присылает всё дерево — так стиль применяется (или снимается) на UI-потоке.
