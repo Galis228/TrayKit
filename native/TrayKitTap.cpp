@@ -383,7 +383,8 @@ static void StyleWindow(HWND h, const Style& s, bool on)
     if (2 * mx >= w - 20) mx = 0;
     if (2 * my >= hgt - 10) my = 0;
     HRGN rgn = r > 0 ? CreateRoundRectRgn(mx, my, w - mx + 1, hgt - my + 1, r, r) : CreateRectRgn(mx, my, w - mx, hgt - my);
-    if (!SetWindowRgn(h, rgn, TRUE)) DeleteObject(rgn);
+    BOOL rok = SetWindowRgn(h, rgn, TRUE);
+    if (!rok) { Log(L"SetWindowRgn не удалось: %lu", GetLastError()); DeleteObject(rgn); }
     Log(L"Размытие окна панели %p (тип %d, цвет %08X): %ls, форма %dx%d, отступы %d/%d px", h, s.blurType, (unsigned)AccentColor(s), ok ? L"включено" : L"не удалось", w, hgt, mx, my);
 }
 
@@ -417,7 +418,20 @@ static void ApplyWindows(bool force)
         WinState& st = g_wins[h];
         bool moved = memcmp(&rc, &st.rc, sizeof(rc)) != 0;
         if (on && (force || moved || !st.styled)) { StyleWindow(h, s, true); st.styled = true; }
-        else if (on) KeepBlur(h, s);
+        else if (on)
+        {
+            KeepBlur(h, s);
+            // Проводник может снять форму окна — проверяем и возвращаем.
+            HRGN tmp = CreateRectRgn(0, 0, 0, 0);
+            int type = GetWindowRgn(h, tmp);
+            DeleteObject(tmp);
+            if (type == ERROR || type == NULLREGION)
+            {
+                static int lost;
+                if (lost++ < 5) Log(L"Форма окна панели снята (тип %d) — возвращаю", type);
+                StyleWindow(h, s, true);
+            }
+        }
         else if (!on && st.styled) { StyleWindow(h, s, false); st.styled = false; }
         st.rc = rc;
     }
