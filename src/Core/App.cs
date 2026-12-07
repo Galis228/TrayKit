@@ -86,7 +86,6 @@ namespace TrayKit
                 new ScreenModule(),
                 new DiskModule(),
                 new ClipModule(),
-                new TaskbarModule(),
                 new TaskbarStyleModule(),
             };
             fallback = new TrayIcon();

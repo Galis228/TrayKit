@@ -20,15 +20,72 @@ namespace TrayKit
     class TaskbarStyleModule : Module
     {
         public override string Id { get { return "TbStyle"; } }
-        public override string Title { get { return "Стиль панели задач (эксперимент)"; } }
-        public override string Description { get { return "Прозрачная или плавающая панель задач Windows 11 со скруглёнными углами — как в Windhawk. Меняет оформление внутри Проводника, поэтому не используйте одновременно с Windhawk-стилями панели, TranslucentTB и модулем «Панель задач»."; } }
+        public override string Title { get { return "Панель задач"; } }
+        public override string Description { get { return "Плавающая, короткая или прозрачная панель задач Windows 11 со скруглёнными углами — как в Windhawk. Не включайте вместе с TranslucentTB и стилями панели в Windhawk."; } }
         public override bool DefaultEnabled { get { return false; } }
         public override bool FlyoutWhenDisabled { get { return true; } }
 
         static readonly Guid Clsid = new Guid("1ff4d2d7-c3e2-433a-ae8f-a20bea351cc8");
         const string ReloadEvent = "Local\\TrayKitTapReload";
-        static readonly string[] Modes = { "acrylic", "tint", "clear" };
-        static readonly string[] ModeNames = { "Системный материал (размытие)", "Полупрозрачный цвет", "Полностью прозрачная" };
+        static readonly string[] Bgs = { "blur", "color", "none" };
+        static readonly string[] BgNames = { "Размытие", "Цвет", "Без фона" };
+
+        // Готовые варианты: фон, прозрачность, ширина %, скругление, отступ от края.
+        class Preset { public string Name, Glyph, Bg; public int Transp, Width, Radius, Edge; }
+        static readonly Preset[] Presets =
+        {
+            new Preset { Name = "Плавающая", Glyph = "\uE737", Bg = "blur", Transp = 0, Width = 98, Radius = 12, Edge = 4 },
+            new Preset { Name = "Док по центру", Glyph = "\uE8A0", Bg = "blur", Transp = 0, Width = 60, Radius = 22, Edge = 4 },
+            new Preset { Name = "Стекло", Glyph = "\uE790", Bg = "color", Transp = 60, Width = 100, Radius = 0, Edge = 0 },
+            new Preset { Name = "Прозрачная", Glyph = "\uE7B3", Bg = "none", Transp = 100, Width = 100, Radius = 0, Edge = 0 },
+        };
+
+        string Bg { get { string v = S("Bg", ""); return Array.IndexOf(Bgs, v) >= 0 ? v : "blur"; } }
+        int Transp { get { return I("Transp", 0, 0, 100); } }
+        int WidthPct { get { return I("Width", 98, 30, 100); } }
+        int Radius { get { return I("Radius", 12, 0, 30); } }
+        int Edge { get { return I("Edge", 4, 0, 16); } }
+
+        Preset Current()
+        {
+            foreach (var p in Presets)
+                if (p.Bg == Bg && p.Width == WidthPct && p.Radius == Radius && p.Edge == Edge && (p.Bg == "none" || p.Transp == Transp)) return p;
+            return null;
+        }
+
+        void ApplyPreset(Preset p)
+        {
+            Cfg.Set(K("Bg"), p.Bg); Cfg.Set(K("Transp"), p.Transp); Cfg.Set(K("Width"), p.Width);
+            Cfg.Set(K("Radius"), p.Radius); Cfg.Set(K("Edge"), p.Edge);
+            Cfg.Set(K("Enabled"), true); Cfg.Save();
+            if (Running) Push(); else App.Reload();
+        }
+
+        // Раньше панель обрезалась отдельным модулем «Панель задач» (регион окна). Теперь всё здесь:
+        // снимаем старый регион и переносим включённость.
+        public TaskbarStyleModule()
+        {
+            try
+            {
+                if (Cfg.Get("Taskbar.Enabled", null) != null)
+                {
+                    bool was = Cfg.GetBool("Taskbar.Enabled", false);
+                    Cfg.Remove("Taskbar.Enabled");
+                    if (was)
+                    {
+                        Cfg.Set(K("Enabled"), true);
+                        foreach (var cls in new[] { "Shell_TrayWnd", "Shell_SecondaryTrayWnd" })
+                            for (IntPtr h = FindWindowEx(IntPtr.Zero, IntPtr.Zero, cls, null); h != IntPtr.Zero; h = FindWindowEx(IntPtr.Zero, h, cls, null))
+                                SetWindowRgn(h, IntPtr.Zero, true);
+                    }
+                    Cfg.Save();
+                }
+            }
+            catch (Exception ex) { Log.Write("TbStyle.Migrate", ex); }
+        }
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string title);
+        [DllImport("user32.dll")] static extern int SetWindowRgn(IntPtr hwnd, IntPtr rgn, bool redraw);
+        [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr hwnd);
 
         public static string Status = "Не подключено";
         static string IniPath { get { return Path.Combine(Cfg.Dir, "taskbar-style.ini"); } }
@@ -45,7 +102,7 @@ namespace TrayKit
             else Inject();
         }
 
-        protected override void Restart() { WriteIni(true); if (!Signal()) Inject(); }
+        protected override void Restart() { Push(); }
 
         protected override void Stop()
         {
@@ -57,7 +114,7 @@ namespace TrayKit
         // Перезапуск Проводника или смена мониторов: если библиотеки в новом Проводнике нет — подключаемся заново.
         public override void OnDisplayChanged()
         {
-            if (TapAlive()) return;
+            if (TapAlive()) { WriteIni(true); Signal(); return; }   // могла смениться ширина экрана
             retries = 0;
             StartRetry(4000);
         }
@@ -70,28 +127,42 @@ namespace TrayKit
 
         void StopTimers() { if (retry != null) retry.Stop(); if (debounce != null) debounce.Stop(); }
 
+        // Отступ сбоку в единицах XAML (без учёта масштаба), чтобы панель заняла WidthPct % ширины экрана.
+        static int SideMargin(int pct)
+        {
+            if (pct >= 100) return 0;
+            double scale = 1;
+            try { IntPtr t = FindWindow("Shell_TrayWnd", null); uint dpi = t != IntPtr.Zero ? GetDpiForWindow(t) : 0; if (dpi > 0) scale = dpi / 96.0; } catch { }
+            double w = Screen.PrimaryScreen.Bounds.Width / scale;
+            return (int)Math.Round(w * (100 - pct) / 200.0);
+        }
+
         void WriteIni(bool on)
         {
             try
             {
                 Directory.CreateDirectory(Cfg.Dir);
                 Color c = C("Tint", Color.FromArgb(32, 32, 32));
-                int a = I("TintAlpha", 50, 0, 100) * 255 / 100;
+                int opaque = 100 - Transp;
+                string bg = Bg;
                 var sb = new StringBuilder();
                 sb.AppendLine("[Style]");
                 sb.AppendLine("Enabled=" + (on ? 1 : 0));
-                sb.AppendLine("Mode=" + S("Mode", "acrylic"));
-                sb.AppendLine("Color=" + string.Format("#{0:X2}{1:X2}{2:X2}{3:X2}", a, c.R, c.G, c.B));
-                sb.AppendLine("Opacity=" + I("Opacity", 100, 0, 100));
-                sb.AppendLine("Radius=" + I("Radius", 8, 0, 40));
-                sb.AppendLine("MarginX=" + I("MarginX", 6, 0, 400));
-                sb.AppendLine("MarginY=" + I("MarginY", 4, 0, 30));
+                sb.AppendLine("Mode=" + (bg == "color" ? "tint" : bg == "none" ? "clear" : "acrylic"));
+                sb.AppendLine("Color=" + string.Format("#{0:X2}{1:X2}{2:X2}{3:X2}", opaque * 255 / 100, c.R, c.G, c.B));
+                sb.AppendLine("Opacity=" + opaque);
+                sb.AppendLine("Radius=" + Radius);
+                sb.AppendLine("MarginX=" + SideMargin(WidthPct));
+                sb.AppendLine("MarginY=" + Edge);
                 sb.AppendLine("HideStroke=" + (B("HideStroke", true) ? 1 : 0));
                 sb.AppendLine("MoveIcons=" + (B("MoveIcons", true) ? 1 : 0));
                 File.WriteAllText(IniPath, sb.ToString(), new UnicodeEncoding(false, true));   // UTF-16 с BOM — так его понимает GetPrivateProfileString
             }
             catch (Exception ex) { Log.Write("TbStyle.ini", ex); }
         }
+
+        // Передать текущие настройки в Проводник.
+        void Push() { WriteIni(true); if (!Signal()) Inject(); }
 
         // ------------------------------------------------------------ связь с библиотекой в Проводнике
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern IntPtr OpenEvent(uint access, bool inherit, string name);
@@ -232,12 +303,15 @@ namespace TrayKit
             if (debounce == null)
             {
                 debounce = new System.Windows.Forms.Timer { Interval = 250 };
-                debounce.Tick += (o, e) => { debounce.Stop(); WriteIni(true); if (!Signal()) Inject(); };
+                debounce.Tick += (o, e) => { debounce.Stop(); Push(); };
             }
             debounce.Stop(); debounce.Start();
         }
         bool saveLater;
         public override void FlyoutClosed() { if (saveLater) { Cfg.Save(); saveLater = false; } }
+
+        void SetOpt(string key, bool v) { Cfg.Set(K(key), v); Cfg.Save(); if (Running) Push(); }
+        void SetOpt(string key, string v) { Cfg.Set(K(key), v); Cfg.Save(); if (Running) Push(); }
 
         static void RestartExplorer()
         {
@@ -254,48 +328,73 @@ namespace TrayKit
 
         public override void Flyout(FPage p)
         {
-            string mode = S("Mode", "acrylic");
-            int mi = Math.Max(0, Array.IndexOf(Modes, mode));
-            p.Tile("", "Стиль панели", Enabled ? ModeNames[mi] : "Выкл.", Enabled,
+            var cur = Current();
+            p.Tile("\uE75B", "Панель задач", Enabled ? (cur != null ? cur.Name : "Своя") : "Обычная", Enabled,
                 () => { Cfg.Set(K("Enabled"), !Enabled); Cfg.Save(); App.Reload(); },
-                pg =>
-                {
-                    pg.Info(Enabled ? Status : "Выключено (эксперимент)", "");
-                    if (!Enabled) pg.Item("Включить", () => { Cfg.Set(K("Enabled"), true); Cfg.Save(); App.Reload(); }, false, "");
-                    pg.Header("Фон");
-                    string md = S("Mode", "acrylic");
-                    for (int i = 0; i < Modes.Length; i++)
-                    {
-                        string m = Modes[i];
-                        pg.Item(ModeNames[i], () => { Cfg.Set(K("Mode"), m); Cfg.Save(); if (Running) { WriteIni(true); if (!Signal()) Inject(); } }, md == m);
-                    }
-                    if (md == "acrylic") pg.Slider("", "Непрозрачность материала, %", 0, 100, I("Opacity", 100, 0, 100), v => Live("Opacity", v));
-                    if (md == "tint") pg.Slider("", "Непрозрачность цвета, %", 0, 100, I("TintAlpha", 50, 0, 100), v => Live("TintAlpha", v));
-                    pg.Header("Форма");
-                    pg.Slider("", "Радиус углов, px", 0, 40, I("Radius", 8, 0, 40), v => Live("Radius", v));
-                    pg.Slider("", "Отступ слева и справа, px", 0, 400, I("MarginX", 6, 0, 400), v => Live("MarginX", v));
-                    pg.Slider("", "Отступ сверху и снизу, px", 0, 30, I("MarginY", 4, 0, 30), v => Live("MarginY", v));
-                    bool mv = B("MoveIcons", true);
-                    pg.Item("Сдвигать значки вместе с фоном", () => { Cfg.Set(K("MoveIcons"), !mv); Cfg.Save(); if (Running) { WriteIni(true); if (!Signal()) Inject(); } }, mv, "\uE8AB");
-                    pg.Item("Перезапустить Проводник", RestartExplorer, false, "").CloseAfter = true;
-                    pg.Item("Открыть журнал", () => { try { Process.Start("notepad.exe", "\"" + LogPath + "\""); } catch { } }, false, "").CloseAfter = true;
-                });
+                Page);
+        }
+
+        void Page(FPage pg)
+        {
+            var cur = Enabled ? Current() : null;
+            pg.Header("Вид");
+            pg.Item("Обычная", () => { Cfg.Set(K("Enabled"), false); Cfg.Save(); App.Reload(); }, !Enabled, "\uE80F");
+            foreach (var pr in Presets)
+            {
+                var x = pr;
+                pg.Item(pr.Name, () => ApplyPreset(x), cur == pr, pr.Glyph);
+            }
+            if (Enabled && cur == null) pg.Info("Своя — настроена ползунками ниже", "\uE70F");
+            if (!Enabled) return;
+
+            pg.Header("Фон");
+            string bg = Bg;
+            for (int i = 0; i < Bgs.Length; i++)
+            {
+                string v = Bgs[i];
+                var it = pg.Item(BgNames[i], () => SetOpt("Bg", v), bg == v, v == "blur" ? "\uE790" : v == "color" ? null : "\uE711");
+                if (v == "color") it.Swatch = C("Tint", Color.FromArgb(32, 32, 32));
+            }
+            if (bg != "none") pg.Slider("\uE706", "Прозрачность фона, %", 0, 100, Transp, v => Live("Transp", v));
+
+            pg.Header("Размер и форма");
+            pg.Slider("\uE740", "Ширина панели, % экрана", 30, 100, WidthPct, v => Live("Width", v));
+            pg.Slider("\uE71A", "Скругление углов", 0, 30, Radius, v => Live("Radius", v));
+            pg.Slider("\uE70D", "Отступ от края экрана", 0, 16, Edge, v => Live("Edge", v));
+
+            pg.Sub("Дополнительно", More, "\uE713");
+        }
+
+        void More(FPage pg)
+        {
+            bool mv = B("MoveIcons", true), hs = B("HideStroke", true);
+            pg.Item("Кнопки и трей сужаются вместе с фоном", () => SetOpt("MoveIcons", !mv), mv, "\uE8AB");
+            pg.Item("Убрать светлую линию сверху", () => SetOpt("HideStroke", !hs), hs, "\uE738");
+            pg.Item("Цвет фона…", () => App.OpenSettings(Id), false, "\uE790").CloseAfter = true;
+            pg.Item("Сбросить настройки", () =>
+            {
+                foreach (var k in new[] { "Bg", "Transp", "Width", "Radius", "Edge", "Tint", "MoveIcons", "HideStroke" }) Cfg.Remove(K(k));
+                Cfg.Save(); if (Running) Push();
+            }, false, "\uE777");
+            pg.Header("Если что-то не так");
+            pg.Item("Перезапустить Проводник", RestartExplorer, false, "\uE72C").CloseAfter = true;
+            pg.Item("Открыть журнал", () => { try { Process.Start("notepad.exe", "\"" + LogPath + "\""); } catch { } }, false, "\uE8A5").CloseAfter = true;
+            pg.Info(Running ? Status : "Выключено", "\uE946");
         }
 
         public override void Settings(Page p)
         {
-            p.Choice(K("Mode"), "Фон панели", Modes, ModeNames, "acrylic");
-            p.Int(K("Opacity"), "Непрозрачность материала (режим «Системный материал»), %", 0, 100, 100);
-            p.Color(K("Tint"), "Цвет (режим «Полупрозрачный цвет»)", Color.FromArgb(32, 32, 32));
-            p.Int(K("TintAlpha"), "Непрозрачность цвета, %", 0, 100, 50);
-            p.Int(K("Radius"), "Радиус углов, px", 0, 40, 8);
-            p.Int(K("MarginX"), "Отступ фона слева и справа, px", 0, 400, 6);
-            p.Int(K("MarginY"), "Отступ фона сверху и снизу, px", 0, 30, 4);
-            p.Bool(K("HideStroke"), "Убрать светлую линию по верхнему краю", true);
-            p.Bool(K("MoveIcons"), "Сдвигать значки и трей вместе с фоном (как в Windhawk)", true);
+            p.Choice(K("Bg"), "Фон", Bgs, BgNames, "blur");
+            p.Int(K("Transp"), "Прозрачность фона, %", 0, 100, 0);
+            p.Color(K("Tint"), "Цвет фона (для «Цвет»)", Color.FromArgb(32, 32, 32));
+            p.Int(K("Width"), "Ширина панели, % экрана", 30, 100, 98);
+            p.Int(K("Radius"), "Скругление углов", 0, 30, 12);
+            p.Int(K("Edge"), "Отступ от края экрана", 0, 16, 4);
+            p.Bool(K("MoveIcons"), "Кнопки и трей сужаются вместе с фоном", true);
+            p.Bool(K("HideStroke"), "Убрать светлую линию сверху", true);
             p.Button("Перезапустить Проводник", RestartExplorer);
-            p.Button("Открыть журнал (tap.log)", () => { try { Process.Start("notepad.exe", "\"" + LogPath + "\""); } catch { } });
-            p.Note("Экспериментальная функция. TrayKit подключает к Проводнику библиотеку native\\TrayKitTap.dll — так же работают Windhawk и TranslucentTB. Если панель выглядит странно, выключите модуль или нажмите «Перезапустить Проводник»: всё вернётся к обычному виду. Антивирус может предупредить о внедрении в Проводник. Не включайте вместе с модулем «Панель задач», TranslucentTB и стилями панели в Windhawk. Для эффекта «Системный материал» в Windows должны быть включены эффекты прозрачности (Параметры → Персонализация → Цвета).");
+            p.Button("Открыть журнал", () => { try { Process.Start("notepad.exe", "\"" + LogPath + "\""); } catch { } });
+            p.Note("Готовые варианты и ползунки удобнее в панели TrayKit: плитка «Панель задач» — изменения видны сразу. Оформление меняется внутри Проводника (как в Windhawk); если панель выглядит странно, выключите модуль или нажмите «Перезапустить Проводник». Для «Размытия» в Windows должны быть включены эффекты прозрачности.");
         }
     }
 }

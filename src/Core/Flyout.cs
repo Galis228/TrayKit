@@ -319,7 +319,8 @@ namespace TrayKit
         public bool Checked, CloseAfter, Disabled;
         public Color? Swatch;
         public Action Action;
-        public override bool Interactive { get { return Action != null && !Disabled; } }
+        public Action<FPage> Page;   // пункт открывает вложенную страницу
+        public override bool Interactive { get { return (Action != null || Page != null) && !Disabled; } }
         public override float OnTarget { get { return Checked ? 1 : 0; } }
         public override int Height(FStyle st) { return st.P(40); }
 
@@ -351,7 +352,12 @@ namespace TrayKit
             if (Checked) Gfx.Text(g, "", st.GlyphSmall, new Rectangle(R.Right - st.P(30), R.Y, st.P(22), R.Height), t.Accent, Gfx.Center);
         }
 
-        public override void Click(Point p, FlyoutForm f) { if (Interactive) f.Run(Action, CloseAfter); }
+        public override void Click(Point p, FlyoutForm f)
+        {
+            if (!Interactive) return;
+            if (Page != null) f.Navigate(Text, Page);
+            else f.Run(Action, CloseAfter);
+        }
     }
 
     class FHeader : FNode
@@ -396,6 +402,11 @@ namespace TrayKit
         public FItem Item(string text, Action click, bool check = false, string glyph = null, string right = null)
         {
             return Add(new FItem { Text = text, Action = click, Checked = check, Glyph = glyph, Right = right }, "item:" + text);
+        }
+
+        public FItem Sub(string text, Action<FPage> page, string glyph = null, string right = null)
+        {
+            return Add(new FItem { Text = text, Page = page, Glyph = glyph, Right = (right != null ? right + "  " : "") + "\u203A" }, "sub:" + text);
         }
 
         public FItem Info(string text, string glyph = null)
@@ -533,8 +544,10 @@ namespace TrayKit
                 try { top.Value(p); } catch (Exception ex) { Log.Write("Flyout page " + top.Key, ex); p.Info("Ошибка: " + ex.Message); }
             }
             p.Nodes.Insert(0, bar);
-            // Стабильная сортировка по секциям: показатели, ползунки, плитки, остальное.
-            var sorted = p.Nodes.Select((n, i) => new { n, i }).OrderBy(x => x.n.Section).ThenBy(x => x.i).Select(x => x.n).ToList();
+            // Главная страница: стабильная сортировка по секциям — показатели, ползунки, плитки, остальное.
+            // На вложенных страницах порядок задаёт модуль (ползунки стоят под своими заголовками).
+            var sorted = stack.Count > 0 ? p.Nodes.ToList()
+                : p.Nodes.Select((n, i) => new { n, i }).OrderBy(x => x.n.Section).ThenBy(x => x.i).Select(x => x.n).ToList();
             p.Nodes.Clear(); p.Nodes.AddRange(sorted);
             DoLayout(p);
             foreach (var n in p.Nodes)
