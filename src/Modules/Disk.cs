@@ -15,13 +15,13 @@ namespace TrayKit
         public override HwNeeds Needs { get { return B("Smart", true) ? HwNeeds.Storage : HwNeeds.None; } }
 
         readonly TrayIcon icon;
-        readonly HashSet<string> warned = new HashSet<string>();
+
         readonly List<string> health = new List<string>();
         int lastCheck = -100000;
 
         public DiskModule() { icon = NewIcon("Предупреждения о дисках"); }
 
-        protected override void Start() { lastCheck = -100000; warned.Clear(); }
+        protected override void Start() { lastCheck = -100000; }
 
         public override void Tick(int sec)
         {
@@ -46,28 +46,48 @@ namespace TrayKit
                 foreach (var hw in Hw.Of(HardwareType.Storage))
                 {
                     Hw.Update(hw);
+                    int wear = I("WearPct", 90, 50, 100);
+                    // Порог резерва — не состояние диска, а заданная производителем граница («Available Spare Threshold»).
+                    float spareThreshold = 10;
+                    foreach (var s in Hw.Sensors(hw))
+                        if (s.Value.HasValue && s.Name.ToLowerInvariant().Contains("spare threshold")) spareThreshold = s.Value.Value;
+
                     foreach (var s in Hw.Sensors(hw))
                     {
                         if (!s.Value.HasValue) continue;
                         string n = s.Name.ToLowerInvariant();
                         float v = s.Value.Value;
-                        if (s.SensorType == SensorType.Level && (n.Contains("percentage used") || n.Contains("life") || n.Contains("spare")))
+                        if (n.Contains("threshold")) continue;
+                        bool bad;
+                        if (s.SensorType == SensorType.Level && n.Contains("percentage used")) bad = v >= wear;
+                        else if (s.SensorType == SensorType.Level && n.Contains("available spare")) bad = v <= spareThreshold;
+                        else if (s.SensorType == SensorType.Level && n.Contains("life")) bad = v <= 100 - wear;
+                        else
                         {
-                            health.Add(hw.Name + ": " + s.Name + " " + Math.Round(v) + " %");
-                            bool bad = n.Contains("percentage used") ? v >= I("WearPct", 90, 50, 100)
-                                     : v <= 100 - I("WearPct", 90, 50, 100);
-                            if (bad) problems.Add(hw.Name + ": " + s.Name + " " + Math.Round(v) + " %");
+                            if (s.SensorType == SensorType.Temperature && n == "temperature")
+                                health.Add(hw.Name + ": " + Math.Round(v) + " °C");
+                            continue;
                         }
-                        else if (s.SensorType == SensorType.Temperature && n == "temperature")
-                            health.Add(hw.Name + ": " + Math.Round(v) + " °C");
+                        health.Add(hw.Name + ": " + s.Name + " " + Math.Round(v) + " %");
+                        if (bad) problems.Add(hw.Name + ": " + s.Name + " " + Math.Round(v) + " %");
                     }
                 }
 
             if (problems.Count > 0) icon.Set("!", System.Drawing.Color.FromArgb(0xFF, 0xB7, 0x4D), "Диски: " + string.Join("; ", problems));
             else icon.Visible = false;
+            // Каждое предупреждение — не чаще раза в сутки, даже после перезапуска программы.
+            string today = DateTime.Today.ToString("yyyy-MM-dd");
+            var shown = new List<string>(S("Warned", "").Split('|'));
+            if (shown.Count == 0 || shown[0] != today) shown = new List<string> { today };
+            bool changed = false;
             foreach (var p in problems)
-                if (warned.Add(p.Split('—')[0] + DateTime.Today.ToShortDateString()))
-                    icon.Balloon("Диски", p, ToolTipIcon.Warning);
+            {
+                string key = p.Split('—')[0].Trim();
+                if (shown.Contains(key)) continue;
+                shown.Add(key); changed = true;
+                icon.Balloon("Диски", p, ToolTipIcon.Warning);
+            }
+            if (changed) { Cfg.Set(K("Warned"), string.Join("|", shown)); Cfg.Save(); }
         }
 
         public override void Menu(ToolStripItemCollection items)
