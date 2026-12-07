@@ -16,6 +16,7 @@ namespace TrayKit
     {
         public static ContextMenuStrip Menu;
         public static MsgWindow Msg;
+        public static bool Exiting;   // программа закрывается (а не модуль выключили)
         public static int StyleVersion;
         public static List<Module> Modules;
         static TrayApp ctx;
@@ -246,6 +247,8 @@ namespace TrayKit
 
         protected override void ExitThreadCore()
         {
+            App.Exiting = true;
+            try { Cfg.Save(); } catch { }
             timer.Stop();
             SystemEvents.PowerModeChanged -= OnPower;
             SystemEvents.DisplaySettingsChanged -= OnDisplay;

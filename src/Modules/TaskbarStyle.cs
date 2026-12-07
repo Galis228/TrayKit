@@ -116,6 +116,10 @@ namespace TrayKit
         protected override void Stop()
         {
             StopTimers();
+            if (saveLater) { Cfg.Save(); saveLater = false; }
+            // При выходе из TrayKit оформление остаётся (библиотека живёт в Проводнике до его перезапуска).
+            // Снимаем его, только когда модуль выключили.
+            if (App.Exiting) return;
             WriteIni(false);
             Signal();   // библиотека вернёт исходные свойства
         }
@@ -333,7 +337,7 @@ namespace TrayKit
             if (debounce == null)
             {
                 debounce = new System.Windows.Forms.Timer { Interval = 250 };
-                debounce.Tick += (o, e) => { debounce.Stop(); Push(); };
+                debounce.Tick += (o, e) => { debounce.Stop(); Push(); if (saveLater) { Cfg.Save(); saveLater = false; } };
             }
             debounce.Stop(); debounce.Start();
         }
