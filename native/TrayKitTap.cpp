@@ -490,6 +490,17 @@ public:
         HRESULT hr = s->QueryInterface(IID_IVTS3, (void**)&g_vts);
         if (FAILED(hr) || !g_vts) { Log(L"Нет IVisualTreeService3: 0x%08X", (unsigned)hr); g_started = 0; return hr; }
         g_reload = CreateEventW(nullptr, FALSE, FALSE, L"Local\\TrayKitTapReload");
+        // Метка версии: имя файла библиотеки содержит её хеш. По ней TrayKit понимает,
+        // что в Проводнике осталась старая библиотека и его нужно перезапустить.
+        wchar_t path[MAX_PATH] = L"";
+        GetModuleFileNameW(g_module, path, MAX_PATH);
+        std::wstring name = path;
+        size_t sl = name.find_last_of(L"\\/");
+        if (sl != std::wstring::npos) name = name.substr(sl + 1);
+        size_t dot = name.find_last_of(L'.');
+        if (dot != std::wstring::npos) name = name.substr(0, dot);
+        CreateEventW(nullptr, TRUE, FALSE, (L"Local\\" + name).c_str());
+        Log(L"Версия: %ls", name.c_str());
         // Подписываться прямо здесь нельзя — Проводник ждёт возврата из SetSite, получится взаимоблокировка.
         HANDLE t = CreateThread(nullptr, 0, WatchThread, nullptr, 0, nullptr);
         if (t) CloseHandle(t);

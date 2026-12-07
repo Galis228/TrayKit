@@ -94,11 +94,21 @@ namespace TrayKit
         System.Windows.Forms.Timer retry, debounce;
         int retries;
 
-        protected override void Start()
+        protected override void Start() { Push(); }
+
+        // В Проводнике может работать старая библиотека (TrayKit обновился, а Проводник — нет).
+        // Новая метит себя событием с хешем в имени; если его нет — перезапускаем Проводник один раз.
+        static bool restartedForUpdate;
+        static bool StaleTap()
         {
-            WriteIni(true);
-            if (Signal()) Status = "Подключено";
-            else Inject();
+            try
+            {
+                string name = Path.GetFileNameWithoutExtension(PrepareDll());
+                IntPtr h = OpenEvent(0x00100000, false, "Local\\" + name);
+                if (h == IntPtr.Zero) return true;
+                CloseHandle(h); return false;
+            }
+            catch { return false; }
         }
 
         protected override void Restart() { Push(); }
@@ -163,7 +173,21 @@ namespace TrayKit
         }
 
         // Передать текущие настройки в Проводник.
-        void Push() { WriteIni(true); if (!Signal()) Inject(); }
+        void Push()
+        {
+            WriteIni(true);
+            if (!TapAlive()) { Inject(); return; }
+            if (!restartedForUpdate && StaleTap())
+            {
+                restartedForUpdate = true;
+                Log.Trace("Стиль панели: в Проводнике старая библиотека — перезапускаю Проводник");
+                Osd.Show("Оформление панели обновилось — перезапускаю Проводник");
+                RestartExplorer();
+                return;
+            }
+            Signal();
+            Status = "Подключено";
+        }
 
         // ------------------------------------------------------------ связь с библиотекой в Проводнике
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern IntPtr OpenEvent(uint access, bool inherit, string name);
@@ -196,8 +220,10 @@ namespace TrayKit
 
         // Копия библиотеки с хешем в имени: загруженную в Проводник библиотеку нельзя перезаписать,
         // а после обновления TrayKit Проводник должен получить новую.
+        static string preparedDll;
         static string PrepareDll()
         {
+            if (preparedDll != null && File.Exists(preparedDll)) return preparedDll;
             string src = Path.Combine(Path.GetDirectoryName(Application.ExecutablePath), "native", "TrayKitTap.dll");
             if (!File.Exists(src)) Download(src);
             byte[] data = File.ReadAllBytes(src);
@@ -209,6 +235,7 @@ namespace TrayKit
             if (!File.Exists(dst)) File.WriteAllBytes(dst, data);
             foreach (var old in Directory.GetFiles(dir, "TrayKitTap-*.dll"))
                 if (!string.Equals(old, dst, StringComparison.OrdinalIgnoreCase)) try { File.Delete(old); } catch { }
+            preparedDll = dst;
             return dst;
         }
 
