@@ -65,6 +65,7 @@ struct Style
     int opacity = 100;                // прозрачность материала в режиме acrylic, %
     int radius = 8, marginX = 6, marginY = 4;
     bool hideStroke = true;
+    bool moveIcons = true;            // отступ у всей панели (фон + кнопки + трей), как в Windhawk
 };
 static Style g_style;
 
@@ -90,9 +91,10 @@ static void ReadStyle()
     s.marginX = IniInt(L"MarginX", 6, 0, 400);
     s.marginY = IniInt(L"MarginY", 4, 0, 30);
     s.hideStroke = IniInt(L"HideStroke", 1, 0, 1) != 0;
+    s.moveIcons = IniInt(L"MoveIcons", 1, 0, 1) != 0;
     EnterCriticalSection(&g_lock); g_style = s; LeaveCriticalSection(&g_lock);
-    Log(L"Настройки: enabled=%d mode=%ls color=%ls opacity=%d radius=%d margin=%d,%d hideStroke=%d",
-        s.enabled, s.mode.c_str(), s.color.c_str(), s.opacity, s.radius, s.marginX, s.marginY, s.hideStroke);
+    Log(L"Настройки: enabled=%d mode=%ls color=%ls opacity=%d radius=%d margin=%d,%d hideStroke=%d moveIcons=%d",
+        s.enabled, s.mode.c_str(), s.color.c_str(), s.opacity, s.radius, s.marginX, s.marginY, s.hideStroke, s.moveIcons);
 }
 
 // ------------------------------------------------------------------ дерево элементов
@@ -229,11 +231,18 @@ static void Restore(InstanceHandle h)
     g_applied.erase(it);
 }
 
+static std::wstring Thick(int l, int t, int r, int b) { return Num(l) + L"," + Num(t) + L"," + Num(r) + L"," + Num(b); }
+
+// kind: 1 — BackgroundFill, 2 — BackgroundStroke, 3 — сетка панели (родитель TaskbarBackground), 4 — трей.
 static void Apply(InstanceHandle h, int kind, const Style& s)
 {
     Restore(h);
     if (!s.enabled) return;
-    std::wstring margin = Num(s.marginX) + L"," + Num(s.marginY) + L"," + Num(s.marginX) + L"," + Num(s.marginY);
+    if (kind == 3) { if (s.moveIcons && s.marginX) Set(h, L"Margin", T_THICK, Thick(s.marginX, 0, s.marginX, 0)); return; }
+    if (kind == 4) { if (s.moveIcons && s.marginX) Set(h, L"Margin", T_THICK, Thick(0, 0, s.marginX, 0)); return; }
+    // При сдвиге всей панели фон по бокам уже отодвинут вместе с сеткой — у прямоугольника остаются только вертикальные отступы.
+    int mx = s.moveIcons ? 0 : s.marginX;
+    std::wstring margin = Thick(mx, s.marginY, mx, s.marginY);
     if (kind == 2 && (s.hideStroke || s.mode == L"clear")) { Set(h, L"Visibility", T_VIS, L"Collapsed"); return; }
     Set(h, L"Margin", T_THICK, margin);
     Set(h, L"RadiusX", T_DOUBLE, Num(s.radius));
@@ -242,6 +251,21 @@ static void Apply(InstanceHandle h, int kind, const Style& s)
     if (s.mode == L"clear") Set(h, L"Fill", T_BRUSH, L"#00000000");
     else if (s.mode == L"tint") Set(h, L"Fill", T_BRUSH, s.color);
     else if (s.opacity < 100) Set(h, L"Opacity", T_DOUBLE, Num(s.opacity / 100.0));
+}
+
+// Трей (часы, значки) — отдельный элемент справа. Если он лежит внутри сетки панели, сдвигать его не нужно:
+// он уже смещён вместе с ней.
+static bool TrayOutsideFrame(InstanceHandle parent)
+{
+    InstanceHandle p = parent;
+    for (int i = 0; i < 30 && p; i++)
+    {
+        auto it = g_tree.find(p);
+        if (it == g_tree.end()) return true;
+        if (it->second.type.find(L"TaskbarFrame") != std::wstring::npos) return false;
+        p = it->second.parent;
+    }
+    return true;
 }
 
 // ------------------------------------------------------------------ подписка на дерево
@@ -280,6 +304,17 @@ public:
             n.type = el.Type ? el.Type : L"";
             n.name = el.Name ? el.Name : L"";
             g_tree[el.Handle] = n;
+            Style st = g_style;
+            if (EndsWith(n.type, L"TaskbarBackground") && rel.Parent)
+            {
+                Log(L"Найдена сетка панели, отступ %d px", st.marginX);
+                Apply(rel.Parent, 3, st);
+            }
+            else if (EndsWith(n.type, L"SystemTrayFrame") && TrayOutsideFrame(rel.Parent))
+            {
+                Log(L"Найден трей (%ls), отступ справа %d px", n.type.c_str(), st.marginX);
+                Apply(el.Handle, 4, st);
+            }
             int k = Kind(n, rel.Parent);
             if (k)
             {

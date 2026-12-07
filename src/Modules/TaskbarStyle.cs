@@ -87,6 +87,7 @@ namespace TrayKit
                 sb.AppendLine("MarginX=" + I("MarginX", 6, 0, 400));
                 sb.AppendLine("MarginY=" + I("MarginY", 4, 0, 30));
                 sb.AppendLine("HideStroke=" + (B("HideStroke", true) ? 1 : 0));
+                sb.AppendLine("MoveIcons=" + (B("MoveIcons", true) ? 1 : 0));
                 File.WriteAllText(IniPath, sb.ToString(), new UnicodeEncoding(false, true));   // UTF-16 с BOM — так его понимает GetPrivateProfileString
             }
             catch (Exception ex) { Log.Write("TbStyle.ini", ex); }
@@ -274,6 +275,8 @@ namespace TrayKit
                     pg.Slider("", "Радиус углов, px", 0, 40, I("Radius", 8, 0, 40), v => Live("Radius", v));
                     pg.Slider("", "Отступ слева и справа, px", 0, 400, I("MarginX", 6, 0, 400), v => Live("MarginX", v));
                     pg.Slider("", "Отступ сверху и снизу, px", 0, 30, I("MarginY", 4, 0, 30), v => Live("MarginY", v));
+                    bool mv = B("MoveIcons", true);
+                    pg.Item("Сдвигать значки вместе с фоном", () => { Cfg.Set(K("MoveIcons"), !mv); Cfg.Save(); if (Running) { WriteIni(true); if (!Signal()) Inject(); } }, mv, "\uE8AB");
                     pg.Item("Перезапустить Проводник", RestartExplorer, false, "").CloseAfter = true;
                     pg.Item("Открыть журнал", () => { try { Process.Start("notepad.exe", "\"" + LogPath + "\""); } catch { } }, false, "").CloseAfter = true;
                 });
@@ -289,6 +292,7 @@ namespace TrayKit
             p.Int(K("MarginX"), "Отступ фона слева и справа, px", 0, 400, 6);
             p.Int(K("MarginY"), "Отступ фона сверху и снизу, px", 0, 30, 4);
             p.Bool(K("HideStroke"), "Убрать светлую линию по верхнему краю", true);
+            p.Bool(K("MoveIcons"), "Сдвигать значки и трей вместе с фоном (как в Windhawk)", true);
             p.Button("Перезапустить Проводник", RestartExplorer);
             p.Button("Открыть журнал (tap.log)", () => { try { Process.Start("notepad.exe", "\"" + LogPath + "\""); } catch { } });
             p.Note("Экспериментальная функция. TrayKit подключает к Проводнику библиотеку native\\TrayKitTap.dll — так же работают Windhawk и TranslucentTB. Если панель выглядит странно, выключите модуль или нажмите «Перезапустить Проводник»: всё вернётся к обычному виду. Антивирус может предупредить о внедрении в Проводник. Не включайте вместе с модулем «Панель задач», TranslucentTB и стилями панели в Windhawk. Для эффекта «Системный материал» в Windows должны быть включены эффекты прозрачности (Параметры → Персонализация → Цвета).");
