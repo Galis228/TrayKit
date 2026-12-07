@@ -198,22 +198,25 @@ namespace TrayKit
 
         public void ShowSettings(string moduleId)
         {
-            if (openForm != null) { openForm.Activate(); return; }
+            if (openForm != null && !openForm.IsDisposed) { openForm.Activate(); return; }
+            DialogResult r = DialogResult.Cancel;
             try
             {
                 using (openForm = new SettingsForm(App.Modules, moduleId))
-                {
-                    var r = openForm.ShowDialog();
-                    openForm = null;
-                    // Автозапуск включён, а работаем не из постоянной папки — переезжаем.
-                    if (r == DialogResult.OK && !Autostart.RunningFromInstallDir && Autostart.Enabled)
-                    {
-                        Program.Relaunch = true;
-                        ExitThread();
-                    }
-                }
+                    r = openForm.ShowDialog();
+            }
+            catch (Exception ex)
+            {
+                Log.Write("Settings", ex);
+                MessageBox.Show("Не удалось открыть настройки:\n\n" + ex.Message, "TrayKit");
             }
             finally { openForm = null; }
+            // Автозапуск включён, а работаем не из постоянной папки — переезжаем.
+            if (r == DialogResult.OK && !Autostart.RunningFromInstallDir && Autostart.Enabled)
+            {
+                Program.Relaunch = true;
+                ExitThread();
+            }
         }
 
         void OnPower(object o, PowerModeChangedEventArgs e)

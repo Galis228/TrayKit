@@ -184,8 +184,8 @@ namespace TrayKit
         {
             int h = Hit(p);
             if (Sub && h == 1) f.Back();
-            else if (!Sub && h == 1) { f.BeginClose(); App.OpenSettings(null); }
-            else if (!Sub && h == 2) { f.BeginClose(); App.Exit(); }
+            else if (!Sub && h == 1) f.CloseThen(() => App.OpenSettings(null));
+            else if (!Sub && h == 2) f.CloseThen(App.Exit);
         }
     }
 
@@ -617,9 +617,30 @@ namespace TrayKit
         }
 
         // Выполнить действие пункта и обновить страницу (или закрыть панель).
+        // Действие выполняется после того, как панель полностью закрылась. Иначе открытое окно
+        // (например, настройки) становится «дочерним» для панели и погибает вместе с ней.
+        Action after;
+        public void CloseThen(Action a)
+        {
+            after = a;
+            BeginClose();
+        }
+
+        static void Later(Action a)
+        {
+            var t = new Timer { Interval = 1 };
+            t.Tick += (o, e) =>
+            {
+                t.Stop(); t.Dispose();
+                try { a(); }
+                catch (Exception ex) { Log.Write("Flyout action", ex); Osd.Show("Ошибка: " + ex.Message); }
+            };
+            t.Start();
+        }
+
         public void Run(Action a, bool close)
         {
-            if (close) BeginClose();
+            if (close) { CloseThen(a); return; }
             try { a(); }
             catch (Exception ex) { Log.Write("Flyout action", ex); Osd.Show("Ошибка: " + ex.Message); }
             if (!close && !IsDisposed) Rebuild();
@@ -770,6 +791,7 @@ namespace TrayKit
             foreach (var m in App.Modules) if (m.Running) try { m.FlyoutClosed(); } catch { }
             if (inst == this) inst = null;
             base.OnFormClosed(e);
+            if (after != null) { var a = after; after = null; Later(a); }
         }
     }
 }
