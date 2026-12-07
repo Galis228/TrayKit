@@ -65,7 +65,8 @@ struct Style
     int opacity = 100;                // прозрачность материала в режиме acrylic, %
     int radius = 8, marginX = 6, marginY = 4;
     bool hideStroke = true;
-    bool moveIcons = true;            // отступ у всей панели (фон + кнопки + трей), как в Windhawk
+    bool moveIcons = true;
+    int blurType = 4;                 // 4 — акриловое размытие окна (оттенок рисует Windows), 3 — простое размытие            // отступ у всей панели (фон + кнопки + трей), как в Windhawk
 };
 static Style g_style;
 
@@ -92,6 +93,7 @@ static void ReadStyle()
     s.marginY = IniInt(L"MarginY", 4, 0, 30);
     s.hideStroke = IniInt(L"HideStroke", 1, 0, 1) != 0;
     s.moveIcons = IniInt(L"MoveIcons", 1, 0, 1) != 0;
+    s.blurType = IniInt(L"BlurType", 4, 3, 4);
     EnterCriticalSection(&g_lock); g_style = s; LeaveCriticalSection(&g_lock);
     Log(L"Настройки: enabled=%d mode=%ls color=%ls opacity=%d radius=%d margin=%d,%d hideStroke=%d moveIcons=%d",
         s.enabled, s.mode.c_str(), s.color.c_str(), s.opacity, s.radius, s.marginX, s.marginY, s.hideStroke, s.moveIcons);
@@ -250,7 +252,9 @@ static void Apply(InstanceHandle h, int kind, const Style& s)
     if (kind != 1) return;
     if (s.mode == L"clear") Set(h, L"Fill", T_BRUSH, L"#00000000");
     else if (s.mode == L"tint") Set(h, L"Fill", T_BRUSH, s.color);
-    else Set(h, L"Fill", T_BRUSH, s.color);   // размытие делает окно (ApplyWindows), сверху — лёгкий оттенок
+    // Размытие делает само окно (ApplyWindows). При акриле оттенок рисует Windows — XAML-фон прозрачный;
+    // при простом размытии оттенок рисуем заливкой сверху.
+    else Set(h, L"Fill", T_BRUSH, s.blurType == 4 ? std::wstring(L"#00000000") : s.color);
 }
 
 // Трей (часы, значки) — отдельный элемент справа. Если он лежит внутри сетки панели, сдвигать его не нужно:
@@ -336,6 +340,17 @@ struct AccentPolicy { int state, flags; DWORD color; int anim; };
 struct WinCompAttr { int attr; void* data; SIZE_T size; };
 typedef BOOL(WINAPI* SWCA)(HWND, WinCompAttr*);
 
+// "#AARRGGBB" → 0xAABBGGRR (формат цвета акцента). У акрила альфа не может быть нулевой.
+static DWORD AccentColor(const Style& s)
+{
+    unsigned v = 0x80202020;
+    if (s.color.size() == 9 && s.color[0] == L'#') v = (unsigned)wcstoul(s.color.c_str() + 1, nullptr, 16);
+    unsigned a = v >> 24, r = (v >> 16) & 0xFF, g = (v >> 8) & 0xFF, b = v & 0xFF;
+    if (s.blurType == 4 && a < 1) a = 1;
+    if (s.blurType == 3) a = 0;   // при простом размытии оттенок рисует XAML
+    return (a << 24) | (b << 16) | (g << 8) | r;
+}
+
 struct WinState { RECT rc; bool styled; };
 static std::map<HWND, WinState> g_wins;
 
@@ -353,7 +368,7 @@ static BOOL CALLBACK CollectTaskbars(HWND h, LPARAM lp)
 static void StyleWindow(HWND h, const Style& s, bool on)
 {
     static SWCA swca = (SWCA)GetProcAddress(GetModuleHandleW(L"user32.dll"), "SetWindowCompositionAttribute");
-    AccentPolicy ap = { on ? 3 /*ACCENT_ENABLE_BLURBEHIND*/ : 0, 0, 0, 0 };
+    AccentPolicy ap = { on ? s.blurType : 0, on ? 2 : 0, on ? AccentColor(s) : 0, 0 };
     WinCompAttr d = { 19 /*WCA_ACCENT_POLICY*/, &ap, sizeof(ap) };
     BOOL ok = swca ? swca(h, &d) : FALSE;
     if (!on) { SetWindowRgn(h, nullptr, TRUE); return; }
@@ -369,12 +384,12 @@ static void StyleWindow(HWND h, const Style& s, bool on)
     if (2 * my >= hgt - 10) my = 0;
     HRGN rgn = r > 0 ? CreateRoundRectRgn(mx, my, w - mx + 1, hgt - my + 1, r, r) : CreateRectRgn(mx, my, w - mx, hgt - my);
     if (!SetWindowRgn(h, rgn, TRUE)) DeleteObject(rgn);
-    Log(L"Размытие окна панели %p: %ls, форма %dx%d, отступы %d/%d px", h, ok ? L"включено" : L"не удалось", w, hgt, mx, my);
+    Log(L"Размытие окна панели %p (тип %d, цвет %08X): %ls, форма %dx%d, отступы %d/%d px", h, s.blurType, (unsigned)AccentColor(s), ok ? L"включено" : L"не удалось", w, hgt, mx, my);
 }
 
 // Проводник может сам переустановить эффект окна панели — проверяем и возвращаем размытие.
 static int g_resetLogged;
-static void KeepBlur(HWND h)
+static void KeepBlur(HWND h, const Style& s)
 {
     static SWCA gwca = (SWCA)GetProcAddress(GetModuleHandleW(L"user32.dll"), "GetWindowCompositionAttribute");
     static SWCA swca = (SWCA)GetProcAddress(GetModuleHandleW(L"user32.dll"), "SetWindowCompositionAttribute");
@@ -382,9 +397,9 @@ static void KeepBlur(HWND h)
     AccentPolicy ap = {};
     WinCompAttr d = { 19, &ap, sizeof(ap) };
     if (!gwca(h, &d)) return;
-    if (ap.state == 3) return;
+    if (ap.state == s.blurType) return;
     if (g_resetLogged++ < 5) Log(L"Эффект окна панели сброшен (state=%d) — возвращаю размытие", ap.state);
-    AccentPolicy np = { 3, 0, 0, 0 };
+    AccentPolicy np = { s.blurType, 2, AccentColor(s), 0 };
     WinCompAttr nd = { 19, &np, sizeof(np) };
     swca(h, &nd);
 }
@@ -402,7 +417,7 @@ static void ApplyWindows(bool force)
         WinState& st = g_wins[h];
         bool moved = memcmp(&rc, &st.rc, sizeof(rc)) != 0;
         if (on && (force || moved || !st.styled)) { StyleWindow(h, s, true); st.styled = true; }
-        else if (on) KeepBlur(h);
+        else if (on) KeepBlur(h, s);
         else if (!on && st.styled) { StyleWindow(h, s, false); st.styled = false; }
         st.rc = rc;
     }

@@ -167,6 +167,7 @@ namespace TrayKit
                 sb.AppendLine("MarginY=" + Edge);
                 sb.AppendLine("HideStroke=" + (B("HideStroke", true) ? 1 : 0));
                 sb.AppendLine("MoveIcons=" + (B("MoveIcons", true) ? 1 : 0));
+                sb.AppendLine("BlurType=" + (S("BlurType", "acrylic") == "blur" ? 3 : 4));
                 File.WriteAllText(IniPath, sb.ToString(), new UnicodeEncoding(false, true));   // UTF-16 с BOM — так его понимает GetPrivateProfileString
             }
             catch (Exception ex) { Log.Write("TbStyle.ini", ex); }
@@ -384,6 +385,11 @@ namespace TrayKit
 
         void More(FPage pg)
         {
+            if (Bg == "blur")
+            {
+                string bt = S("BlurType", "acrylic");
+                pg.Seg("Тип размытия", new[] { "Акрил", "Простое" }, bt == "blur" ? 1 : 0, i => SetOpt("BlurType", i == 1 ? "blur" : "acrylic"));
+            }
             pg.Slider("\uE71A", "Скругление углов", 0, 30, Radius, v => Live("Radius", v));
             pg.Slider("\uE70D", "Отступ от края экрана", 0, 16, Edge, v => Live("Edge", v));
             bool mv = B("MoveIcons", true), hs = B("HideStroke", true);
@@ -394,7 +400,7 @@ namespace TrayKit
             color.CloseAfter = true;
             pg.Item("Сбросить", () =>
             {
-                foreach (var k in new[] { "Bg", "Transp", "Width", "Radius", "Edge", "Tint", "MoveIcons", "HideStroke" }) Cfg.Remove(K(k));
+                foreach (var k in new[] { "Bg", "Transp", "Width", "Radius", "Edge", "Tint", "MoveIcons", "HideStroke", "BlurType" }) Cfg.Remove(K(k));
                 Cfg.Save(); if (Running) Push();
             }, false, "\uE777");
             pg.Item("Перезапустить Проводник", RestartExplorer, false, "\uE72C").CloseAfter = true;
