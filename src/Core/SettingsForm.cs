@@ -264,6 +264,14 @@ namespace TrayKit
                 catch (Exception ex) { MessageBox.Show(this, "Не удалось настроить автозапуск: " + ex.Message, "TrayKit"); }
             });
 
+            p.Header("Обновления");
+            p.Bool("Update.Auto", "Обновляться автоматически с GitHub (проверка раз в 6 часов)", true);
+            p.Text("Update.Repo", "Репозиторий", "Galis228/TrayKit");
+            var tok = p.Text("Update.Token", "Токен GitHub (для приватного репозитория)", "");
+            tok.UseSystemPasswordChar = true;
+            p.Note("Обновление скачивает исходники, собирает их встроенным в Windows компилятором и перезапускает программу. Для приватного репозитория нужен токен: github.com → Settings → Developer settings → Fine-grained tokens, доступ только к этому репозиторию, права Contents: Read-only. Состояние: " + (Updater.Status == "" ? "ещё не проверялось" : Updater.Status));
+            p.Button("Проверить обновления сейчас", () => { Commit(); Updater.Check(true); });
+
             p.Button("Открыть папку с настройками и журналом ошибок", () =>
             {
                 System.IO.Directory.CreateDirectory(Cfg.Dir);

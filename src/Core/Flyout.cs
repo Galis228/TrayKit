@@ -524,6 +524,7 @@ namespace TrayKit
                         foreach (var i in App.AllIcons()) { var ii = i; pg.Item(i.Name, () => App.ToggleIcon(ii), i.Allowed); }
                     });
                 if (p.Nodes.Count == 0) p.Info("Включите модули в настройках");
+                p.Item("Проверить обновления", () => Updater.Check(true), false, "\uE895", Updater.Status.Length > 40 ? "" : Updater.Status);
             }
             else
             {

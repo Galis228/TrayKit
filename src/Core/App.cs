@@ -113,6 +113,7 @@ namespace TrayKit
                 }
             };
             init.Start();
+            Updater.Init();
 
             // Запись о новой иконке Windows создаёт только после её появления — закрепляем повторно.
             var promote = new Timer { Interval = 5000 };
@@ -185,6 +186,7 @@ namespace TrayKit
             foreach (var i in App.AllIcons()) { var ii = i; ic.DropDownItems.Add(Ui.Item(i.Name, () => App.ToggleIcon(ii), i.Allowed)); }
             items.Add(ic);
             items.Add(Ui.Item("Панель TrayKit", () => FlyoutForm.Toggle()));
+            items.Add(Ui.Item("Проверить обновления", () => Updater.Check(true)));
             items.Add(Ui.Item("Настройки…", () => ShowSettings(null)));
             items.Add(Ui.Item("Выход", () => ExitThread()));
             foreach (ToolStripItem it in items)
@@ -258,6 +260,7 @@ namespace TrayKit
     static class Program
     {
         public static bool Relaunch;
+        public static string RelaunchPath;   // после автообновления — перезапустить этот exe
 
         [STAThread]
         static void Main()
@@ -300,7 +303,9 @@ namespace TrayKit
                 catch (Exception ex) { Fatal(ex); }
                 mtx.ReleaseMutex();
             }
-            if (Relaunch)
+            if (RelaunchPath != null)
+                try { Process.Start(RelaunchPath); } catch { }
+            else if (Relaunch)
                 try { Process.Start(Autostart.InstalledExe); } catch { }
         }
 
