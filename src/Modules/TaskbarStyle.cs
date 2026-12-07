@@ -167,7 +167,8 @@ namespace TrayKit
                 sb.AppendLine("MarginY=" + Edge);
                 sb.AppendLine("HideStroke=" + (B("HideStroke", true) ? 1 : 0));
                 sb.AppendLine("MoveIcons=" + (B("MoveIcons", true) ? 1 : 0));
-                sb.AppendLine("BlurType=" + (S("BlurType", "acrylic") == "blur" ? 3 : 4));
+                string bt = S("BlurType", "acrylic");
+                sb.AppendLine("BlurType=" + (bt == "blur" ? 3 : bt == "system" ? 5 : 4));
                 File.WriteAllText(IniPath, sb.ToString(), new UnicodeEncoding(false, true));   // UTF-16 с BOM — так его понимает GetPrivateProfileString
             }
             catch (Exception ex) { Log.Write("TbStyle.ini", ex); }
@@ -388,7 +389,8 @@ namespace TrayKit
             if (Bg == "blur")
             {
                 string bt = S("BlurType", "acrylic");
-                pg.Seg("Тип размытия", new[] { "Акрил", "Простое" }, bt == "blur" ? 1 : 0, i => SetOpt("BlurType", i == 1 ? "blur" : "acrylic"));
+                string[] types = { "acrylic", "system", "blur" };
+                pg.Seg("Тип размытия", new[] { "Акрил", "Системный", "Простое" }, Math.Max(0, Array.IndexOf(types, bt)), i => SetOpt("BlurType", types[i]));
             }
             pg.Slider("\uE71A", "Скругление углов", 0, 30, Radius, v => Live("Radius", v));
             pg.Slider("\uE70D", "Отступ от края экрана", 0, 16, Edge, v => Live("Edge", v));

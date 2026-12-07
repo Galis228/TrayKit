@@ -94,7 +94,7 @@ static void ReadStyle()
     s.marginY = IniInt(L"MarginY", 4, 0, 30);
     s.hideStroke = IniInt(L"HideStroke", 1, 0, 1) != 0;
     s.moveIcons = IniInt(L"MoveIcons", 1, 0, 1) != 0;
-    s.blurType = IniInt(L"BlurType", 4, 3, 4);
+    s.blurType = IniInt(L"BlurType", 4, 3, 5);
     EnterCriticalSection(&g_lock); g_style = s; LeaveCriticalSection(&g_lock);
     Log(L"Настройки: enabled=%d mode=%ls color=%ls opacity=%d radius=%d margin=%d,%d hideStroke=%d moveIcons=%d",
         s.enabled, s.mode.c_str(), s.color.c_str(), s.opacity, s.radius, s.marginX, s.marginY, s.hideStroke, s.moveIcons);
@@ -255,7 +255,7 @@ static void Apply(InstanceHandle h, int kind, const Style& s)
     else if (s.mode == L"tint") Set(h, L"Fill", T_BRUSH, s.color);
     // Размытие делает само окно (ApplyWindows). При акриле оттенок рисует Windows — XAML-фон прозрачный;
     // при простом размытии оттенок рисуем заливкой сверху.
-    else Set(h, L"Fill", T_BRUSH, s.blurType == 4 ? std::wstring(L"#00000000") : s.color);
+    else Set(h, L"Fill", T_BRUSH, s.blurType == 4 ? std::wstring(L"#00000000") : s.color);   // 5 — системный фон окна, оттенок рисуем сами
 }
 
 // Трей (часы, значки) — отдельный элемент справа. Если он лежит внутри сетки панели, сдвигать его не нужно:
@@ -369,7 +369,20 @@ static BOOL CALLBACK CollectTaskbars(HWND h, LPARAM lp)
 static void StyleWindow(HWND h, const Style& s, bool on)
 {
     static SWCA swca = (SWCA)GetProcAddress(GetModuleHandleW(L"user32.dll"), "SetWindowCompositionAttribute");
-    AccentPolicy ap = { on ? s.blurType : 0, on ? 2 : 0, on ? AccentColor(s) : 0, 0 };
+    // Тип 5 — системный фон окна Windows 11 (DWMWA_SYSTEMBACKDROP_TYPE = акрил): он часть окна
+    // и, в отличие от акцента, может учитывать его форму. Акцент при этом выключаем.
+    bool sys = on && s.blurType == 5;
+    static std::map<HWND, bool> sysSet;   // трогаем системный фон, только если сами его включали
+    if (sys || sysSet[h])
+    {
+        sysSet[h] = sys;
+        int bd = sys ? 3 /*DWMSBT_TRANSIENTWINDOW*/ : 0;
+        HRESULT h1 = DwmSetWindowAttribute(h, 38 /*DWMWA_SYSTEMBACKDROP_TYPE*/, &bd, sizeof(bd));
+        MARGINS m = { sys ? -1 : 0, sys ? -1 : 0, sys ? -1 : 0, sys ? -1 : 0 };
+        HRESULT h2 = DwmExtendFrameIntoClientArea(h, &m);
+        if (sys) Log(L"Системный фон окна: 0x%08X, рамка: 0x%08X", (unsigned)h1, (unsigned)h2);
+    }
+    AccentPolicy ap = { on && !sys ? s.blurType : 0, on && !sys ? 2 : 0, on && !sys ? AccentColor(s) : 0, 0 };
     WinCompAttr d = { 19 /*WCA_ACCENT_POLICY*/, &ap, sizeof(ap) };
     BOOL ok = swca ? swca(h, &d) : FALSE;
     if (!on)
@@ -412,7 +425,7 @@ static void KeepBlur(HWND h, const Style& s)
     AccentPolicy ap = {};
     WinCompAttr d = { 19, &ap, sizeof(ap) };
     if (!gwca(h, &d)) return;
-    if (ap.state == s.blurType) return;
+    if (s.blurType == 5 || ap.state == s.blurType) return;
     if (g_resetLogged++ < 5) Log(L"Эффект окна панели сброшен (state=%d) — возвращаю размытие", ap.state);
     AccentPolicy np = { s.blurType, 2, AccentColor(s), 0 };
     WinCompAttr nd = { 19, &np, sizeof(np) };
