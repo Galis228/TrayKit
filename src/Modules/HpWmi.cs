@@ -98,8 +98,8 @@ namespace TrayKit
         // ------------------------------------------------ клавиатура
         public static bool? Backlight
         {
-            get { var d = Get(CmdKeyboard, 0x04); return d == null ? (bool?)null : (d[0] & 0x80) != 0; }
-            set { Set(CmdKeyboard, 0x05, new byte[] { value == true ? (byte)0xE4 : (byte)0x64, 0, 0, 0 }); }
+            get { var d = Get(CmdKeyboard, 0x04); return d == null ? (bool?)null : d[0] == 0xE4; }
+            set { byte[] o; Call(CmdKeyboard, 0x05, new byte[] { value == true ? (byte)0xE4 : (byte)0x64, 0, 0, 0 }, 128, out o); }
         }
 
         public const int ZoneOffset = 25;
@@ -117,7 +117,9 @@ namespace TrayKit
                 t[ZoneOffset + i * 3 + 1] = zones[i].G;
                 t[ZoneOffset + i * 3 + 2] = zones[i].B;
             }
-            return Set(CmdKeyboard, 0x03, t);
+            // Как в KeyLight: полная таблица (128 байт) через hpqBIOSInt128.
+            byte[] o;
+            return Call(CmdKeyboard, 0x03, t, 128, out o) == 0;
         }
 
         // 0 — обычная, 1 — с цифровым блоком, 2 — без цифрового блока, 3 — RGB для каждой клавиши.

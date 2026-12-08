@@ -410,74 +410,122 @@ namespace TrayKit
         }
     }
 
-    // Схема клавиатуры с 4 зонами подсветки: зоны окрашены своими цветами, щелчок выбирает зону.
+    // Схема клавиатуры OMEN 16 (как в KeyLight): клавиши окрашены цветом своей зоны, щелчок выбирает зону.
+    // Зоны BIOS: 0 — справа, 1 — центр, 2 — слева, 3 — WASD.
     class FKeys : FNode
     {
         public Color[] Zones;
-        public int Selected = -1;          // -1 — выбрана вся клавиатура
+        public int Selected = -1;          // -1 — вся клавиатура
         public Action<int> Changed;
-        Rectangle board;
-        public override bool Interactive { get { return true; } }
-        public override int Height(FStyle st) { return st.P(118); }
+        public static readonly string[] ZoneNames = { "Справа", "Центр", "Слева", "WASD" };
 
-        // Доли ширины зон (как на OMEN: левая часть с WASD, середина, правая часть, цифровой блок).
-        static readonly float[] Split = { 0f, 0.30f, 0.58f, 0.78f, 1f };
+        struct Key { public string L; public int Row; public float X, W; public int Zone; public RectangleF R; }
+
+        static readonly string[][] RowKeys = {
+            new[] { "esc", "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12", "prt", "del" },
+            new[] { "`", "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "-", "=", "⌫" },
+            new[] { "tab", "Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P", "[", "]", "\\" },
+            new[] { "caps", "A", "S", "D", "F", "G", "H", "J", "K", "L", ";", "'", "enter" },
+            new[] { "shift", "Z", "X", "C", "V", "B", "N", "M", ",", ".", "/", "shift", "▲" },
+            new[] { "ctrl", "fn", "⊞", "alt", "", "alt", "ctrl", "◀", "▼", "▶" },
+        };
+        static readonly float[][] RowWidths = {
+            new float[] { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 },
+            new float[] { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2 },
+            new float[] { 1.5f, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1.5f },
+            new float[] { 1.75f, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2.25f },
+            new float[] { 2.25f, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1.75f, 1 },
+            new float[] { 1.25f, 1, 1, 1.25f, 5.5f, 1, 1, 1, 1, 1 },
+        };
+        static Key[] layout;
+        static Key[] Layout()
+        {
+            if (layout != null) return layout;
+            var l = new List<Key>();
+            for (int r = 0; r < RowKeys.Length; r++)
+            {
+                float x = 0;
+                for (int i = 0; i < RowKeys[r].Length; i++)
+                {
+                    var k = new Key { L = RowKeys[r][i], Row = r, X = x, W = RowWidths[r][i] };
+                    float c = x + k.W / 2;
+                    k.Zone = (k.L == "W" || k.L == "A" || k.L == "S" || k.L == "D") ? 3 : c < 5.6f ? 2 : c < 10.6f ? 1 : 0;
+                    l.Add(k); x += k.W;
+                }
+            }
+            return layout = l.ToArray();
+        }
+
+        Key[] keys;
+        Rectangle board;
+        Rectangle[] chips = new Rectangle[5];
+        Font keyFont;
+        float keyFontSize;
+        public override bool Interactive { get { return true; } }
+        public override int Height(FStyle st) { return st.P(178); }
 
         public override void Paint(Graphics g, FTheme t, FStyle st)
         {
-            board = new Rectangle(R.X, R.Y + st.P(2), R.Width, R.Height - st.P(24));
+            keys = (Key[])Layout().Clone();
+            board = new Rectangle(R.X, R.Y + st.P(2), R.Width, st.P(130));
             Gfx.Fill(g, board, st.P(8), t.Card);
-            var inner = new Rectangle(board.X + st.P(8), board.Y + st.P(8), board.Width - st.P(16), board.Height - st.P(16));
-            int rows = 5, gap = Math.Max(2, st.P(3));
-            int kh = (inner.Height - gap * (rows - 1)) / rows;
-            float ku = st.P(15);   // ширина обычной клавиши
+            float pad = st.P(8), gap = Math.Max(2, st.P(3));
+            float u = (board.Width - pad * 2) / 15f;
+            float kh = (board.Height - pad * 2 - gap * 5) / 6f;
+            if (keyFont == null || keyFontSize != st.S) { keyFont = new Font("Segoe UI", 5.5f); keyFontSize = st.S; }
             var old = g.SmoothingMode;
-            for (int z = 0; z < 4; z++)
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            Color dark = t.Dark ? Color.FromArgb(0x18, 0x18, 0x1C) : Color.FromArgb(0x48, 0x48, 0x50);
+            for (int i = 0; i < keys.Length; i++)
             {
-                int x0 = inner.X + (int)(inner.Width * Split[z]), x1 = inner.X + (int)(inner.Width * Split[z + 1]);
-                bool sel = Selected == z || Selected < 0;
-                Color c = Zones[z];
-                // Клавиши светятся цветом зоны; невыбранные зоны приглушены.
-                Color key = FTheme.Mix(t.Dark ? Color.FromArgb(0x1A, 0x1A, 0x1A) : Color.FromArgb(0x50, 0x50, 0x50), c, sel ? 0.85f : 0.35f);
-                for (int r = 0; r < rows; r++)
+                var k = keys[i];
+                k.R = new RectangleF(board.X + pad + k.X * u + gap / 2, board.Y + pad + k.Row * (kh + gap), k.W * u - gap, kh);
+                keys[i] = k;
+                bool sel = Selected < 0 || Selected == k.Zone;
+                Color c = Zones[k.Zone];
+                Color fill = FTheme.Mix(dark, c, sel ? 0.8f : 0.25f);
+                using (var path = Gfx.Round(k.R, st.P(2.5f))) using (var b = new SolidBrush(fill)) g.FillPath(b, path);
+                if (k.L.Length > 0 && kh >= st.P(12))
                 {
-                    int y = inner.Y + r * (kh + gap);
-                    float x = x0 + (r == 0 ? 0 : (r % 2) * ku * 0.4f);
-                    if (z > 0) x = x0;
-                    while (x < x1 - gap)
-                    {
-                        float w = ku;
-                        if (r == 4 && z == 1) w = (x1 - x0) - gap;            // пробел
-                        if (x + w > x1 - gap) w = x1 - gap - x;
-                        if (w >= st.P(5)) Gfx.Fill(g, new Rectangle((int)x, y, (int)w, kh), st.P(2.5f), key);
-                        x += w + gap;
-                    }
+                    int lum = (fill.R * 3 + fill.G * 6 + fill.B) / 10;
+                    var tc = Color.FromArgb(sel ? 200 : 110, lum > 140 ? Color.Black : Color.White);
+                    TextRenderer.DrawText(g, k.L, keyFont, Rectangle.Round(k.R), tc, Gfx.Center | TextFormatFlags.NoPadding);
                 }
-                if (Selected == z)
-                {
-                    var zr = new Rectangle(x0 - st.P(3), inner.Y - st.P(4), x1 - x0 + st.P(2), inner.Height + st.P(8));
-                    g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-                    using (var path = Gfx.Round(zr, st.P(5))) using (var pen = new Pen(t.Accent, st.P(2))) g.DrawPath(pen, path);
-                    g.SmoothingMode = old;
-                }
-                Gfx.Text(g, "Зона " + (z + 1), st.Small, new Rectangle(x0, board.Bottom + st.P(2), x1 - x0, st.P(20)),
-                    Selected == z ? t.Accent : t.Sub, Gfx.Center);
             }
             if (Selected < 0)
-            {
-                g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
                 using (var path = Gfx.Round(board, st.P(8))) using (var pen = new Pen(t.Accent, st.P(2))) g.DrawPath(pen, path);
-                g.SmoothingMode = old;
+            // Кнопки зон под схемой: «Все» и четыре зоны в порядке слева направо.
+            int[] order = { -1, 2, 3, 1, 0 };
+            int cy = board.Bottom + st.P(10), ch = st.P(30), cg = st.P(6);
+            int cw = (R.Width - cg * 4) / 5;
+            for (int i = 0; i < 5; i++)
+            {
+                int z = order[i];
+                var r = new Rectangle(R.X + i * (cw + cg), cy, cw, ch);
+                chips[i] = r;
+                bool sel = Selected == z;
+                Gfx.Fill(g, r, st.P(6), sel ? t.Accent : t.Card);
+                int x = r.X + st.P(8);
+                if (z >= 0)
+                {
+                    var dot = new Rectangle(x, r.Y + (ch - st.P(10)) / 2, st.P(10), st.P(10));
+                    using (var b = new SolidBrush(Zones[z])) g.FillEllipse(b, dot);
+                    using (var pn = new Pen(sel ? t.AccentText : t.Border)) g.DrawEllipse(pn, dot);
+                    x += st.P(14);
+                }
+                Gfx.Text(g, z < 0 ? "Все" : ZoneNames[z], st.Small, new Rectangle(x, r.Y, r.Right - x - st.P(2), ch), sel ? t.AccentText : t.Text, z < 0 ? Gfx.Center : Gfx.Left);
             }
+            g.SmoothingMode = old;
         }
 
         public override void Click(Point p, FlyoutForm f)
         {
-            if (board.Width <= 0) return;
-            float fx = (float)(p.X - board.X - 8) / Math.Max(1, board.Width - 16);
-            int z = 3;
-            for (int i = 0; i < 4; i++) if (fx < Split[i + 1]) { z = i; break; }
-            int v = Selected == z ? -1 : z;    // повторный щелчок по зоне — снова вся клавиатура
+            int[] order = { -1, 2, 3, 1, 0 };
+            int v = -2;
+            for (int i = 0; i < 5; i++) if (chips[i].Contains(p)) v = order[i];
+            if (v == -2 && keys != null)
+                foreach (var k in keys) if (k.R.Contains(p)) { v = Selected == k.Zone ? -1 : k.Zone; break; }
+            if (v == -2 || v == Selected) return;
             Selected = v;
             f.Run(() => Changed(v), false);
         }

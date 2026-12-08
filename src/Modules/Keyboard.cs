@@ -92,7 +92,7 @@ namespace TrayKit
             if (hasColors == true)
             {
                 m.DropDownItems.Add(new ToolStripSeparator());
-                m.DropDownItems.Add(Ui.Item("Мои цвета зон", () => { HpWmi.SetColors(Zones()); HpWmi.Backlight = true; }));
+                m.DropDownItems.Add(Ui.Item("Мои цвета зон", () => ApplyColors(Zones())));
                 for (int i = 0; i < Presets.Length; i++)
                 {
                     Color c = Presets[i];
@@ -161,7 +161,7 @@ namespace TrayKit
             if (hasColors == true)
             {
                 var z = Zones();
-                pg.Header(selZone < 0 ? "Цвет всей клавиатуры · нажмите на зону, чтобы выбрать её" : "Цвет зоны " + (selZone + 1) + " · нажмите ещё раз — вся клавиатура");
+                pg.Header(selZone < 0 ? "Цвет всей клавиатуры · нажмите на клавишу, чтобы выбрать зону" : "Цвет зоны «" + FKeys.ZoneNames[selZone] + "»");
                 pg.Keys(z, selZone, v => selZone = v);
                 Color cur = z[selZone < 0 ? 0 : selZone];
                 bool same = true;
@@ -205,8 +205,8 @@ namespace TrayKit
             int kt = HpWmi.KeyboardType();
             p.Note("Тип клавиатуры по данным BIOS: " + (kt == 3 ? "RGB для каждой клавиши (цвета зон могут не работать)" : kt >= 0 ? "4-зонная" : "неизвестен"));
             p.Header("Цвета зон");
-            for (int i = 0; i < 4; i++) p.Color(K("Zone" + i), "Зона " + (i + 1), DefZones[i]);
-            p.Note("Порядок зон зависит от модели. Цвета применяются из меню («Мои цвета зон») или кнопкой ниже.");
+            foreach (int i in new[] { 2, 3, 1, 0 }) p.Color(K("Zone" + i), "Зона «" + FKeys.ZoneNames[i] + "»", DefZones[i]);
+            p.Note("Цвета применяются сразу из панели (плитка «Подсветка») или пунктом «Мои цвета зон» в меню.");
             p.Bool(K("ApplyOnStart"), "Применять мои цвета при запуске", false);
             p.Header("Поведение");
             p.Int(K("IdleOff"), "Выключать при бездействии через, сек (0 — нет)", 0, 3600, 0);
