@@ -84,7 +84,7 @@ namespace TrayKit
                 var def = outsCached.Find(d => d.IsDefault);
                 p.Tile("\uE767", "Звук", def != null ? def.Name : "", false, null, pg =>
                 {
-                    foreach (var d in Audio.Outputs()) { string id = d.Id; pg.Item(d.Name, () => { Audio.SetDefault(id); outsCached = Audio.Outputs(); }, d.IsDefault, "\uE7F5"); }
+                    foreach (var d in outsCached) { string id = d.Id; pg.Item(d.Name, () => { Audio.SetDefault(id); outsCached = Audio.Outputs(); }, d.IsDefault, "\uE7F5"); }
                     pg.Item("Микшер громкости", () => System.Diagnostics.Process.Start("ms-settings:apps-volume"), false, "\uE713").CloseAfter = true;
                 });
             }

@@ -34,7 +34,14 @@ namespace TrayKit
         }
 
         // Возвращает код ответа BIOS (0 — успех) и данные ответа (outSize байт).
+        static readonly object gate = new object();   // вызовы идут и из фоновых потоков — по одному за раз
+
         public static int Call(uint command, uint type, byte[] input, int outSize, out byte[] output)
+        {
+            lock (gate) return CallLocked(command, type, input, outSize, out output);
+        }
+
+        static int CallLocked(uint command, uint type, byte[] input, int outSize, out byte[] output)
         {
             output = new byte[outSize];
             if (!Available) return -1;

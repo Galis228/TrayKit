@@ -102,7 +102,7 @@ namespace TrayKit
         List<MonitorCtl> mons;
         List<int> ratesCached;
 
-        public override void FlyoutClosed() { ReleaseMonitors(); }
+        bool monLoading;
 
         void ReleaseMonitors()
         {
@@ -112,13 +112,23 @@ namespace TrayKit
 
         public override void Flyout(FPage p)
         {
-            if (p.Fresh || mons == null) { ReleaseMonitors(); try { mons = Brightness.List(); } catch { mons = new List<MonitorCtl>(); } ratesCached = Display.Rates(); }
-            if (mons.Count > 0)
+            // Опрос мониторов (DDC/WMI) медленный: делаем его в фоне, пока показываем прошлые значения.
+            if ((p.Fresh || mons == null) && !monLoading)
+            {
+                monLoading = true;
+                List<MonitorCtl> fresh = null; List<int> rates = null;
+                Background(() =>
+                {
+                    try { fresh = Brightness.List(); } catch { fresh = new List<MonitorCtl>(); }
+                    try { rates = Display.Rates(); } catch { }
+                }, () => { ReleaseMonitors(); mons = fresh; ratesCached = rates; monLoading = false; });
+            }
+            if (mons != null && mons.Count > 0)
             {
                 var m0 = mons[0];
                 p.Slider("\uE706", null, m0.Min, m0.Max, m0.Value, v => { m0.Value = v; m0.SetAsync(v); });
             }
-            if (mons.Count > 1)
+            if (mons != null && mons.Count > 1)
                 p.Tile("\uE7F4", "Мониторы", mons.Count + " шт.", false, null, pg =>
                 {
                     foreach (var m in mons) { var mm = m; pg.Slider("\uE706", m.Name, m.Min, m.Max, m.Value, v => { mm.Value = v; mm.SetAsync(v); }); }

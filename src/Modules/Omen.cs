@@ -112,10 +112,22 @@ namespace TrayKit
         bool? maxCached;
         int[] rpmCached;
 
+        // Состояние «макс. оборотов». BIOS не на всех моделях честно сообщает его (0x26 может
+        // отвечать «выкл», когда вентиляторы на максимуме), поэтому помним и то, что включили сами.
+        bool MaxOn { get { return maxCached == true || B("MaxFanOn", false); } }
+
+        void SetMax(bool v)
+        {
+            maxCached = v;
+            Cfg.Set(K("MaxFanOn"), v); Cfg.Save();
+            Osd.Show("Максимальные обороты: " + (v ? "вкл" : "выкл"));
+            Background(() => { HpWmi.MaxFan = v; System.Threading.Thread.Sleep(1500); rpmCached = HpWmi.FanRpm(); });
+        }
+
         public override void Flyout(FPage p)
         {
             if (!HpWmi.Available) return;
-            if (p.Fresh) { maxCached = HpWmi.MaxFan; rpmCached = HpWmi.FanRpm(); }
+            if (p.Fresh) Background(() => { bool? m = HpWmi.MaxFan; if (m == true) maxCached = true; rpmCached = HpWmi.FanRpm(); });
             string cur = S("Mode", "");
             int ci = Array.IndexOf(ModeIds, cur);
             p.Tile("\uE945", "Режим OMEN", ci >= 0 ? ModeNames[ci] : "не выбран", cur == "performance", null, pg =>
@@ -123,13 +135,14 @@ namespace TrayKit
                 string c = S("Mode", "");
                 for (int i = 0; i < ModeIds.Length; i++) { string id = ModeIds[i]; pg.Item(ModeNames[i], () => SetMode(id, true), c == id); }
                 pg.Header("Вентиляторы");
-                bool? mx = HpWmi.MaxFan;
-                pg.Item("Максимальные обороты", () => { HpWmi.MaxFan = mx != true; maxCached = mx != true; }, mx == true);
-                var r = HpWmi.FanRpm();
+                bool mx = MaxOn;
+                pg.Item("Максимальные обороты", () => SetMax(!mx), mx);
+                var r = rpmCached;
                 if (r != null) pg.Info("CPU " + r[0] + " · GPU " + r[1] + " об/мин", "\uE7AD");
             });
-            p.Tile("\uE7AD", "Макс. обороты", rpmCached != null ? (Math.Max(rpmCached[0], rpmCached[1]) + " об/мин") : (maxCached == true ? "Вкл" : "Выкл"), maxCached == true,
-                () => { bool v = maxCached != true; HpWmi.MaxFan = v; maxCached = v; Osd.Show("Максимальные обороты: " + (v ? "вкл" : "выкл")); });
+            bool on = MaxOn;
+            p.Tile("\uE7AD", "Макс. обороты", (on ? "Вкл" : "Выкл") + (rpmCached != null ? " · " + Math.Max(rpmCached[0], rpmCached[1]) + " об/мин" : ""), on,
+                () => SetMax(!MaxOn));
         }
 
         public override void Settings(Page p)

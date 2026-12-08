@@ -136,7 +136,8 @@ namespace TrayKit
         {
             FormBorderStyle = FormBorderStyle.None;
             ShowInTaskbar = false;
-            TopMost = true;
+            // TopMost не ставим: WinForms при этом активирует окно, и панель TrayKit закрывается.
+            // Поверх всех окон делает WS_EX_TOPMOST в CreateParams и SetWindowPos без активации.
             StartPosition = FormStartPosition.Manual;
             BackColor = Color.FromArgb(0x20, 0x20, 0x20);
             Opacity = 0.92;
@@ -146,6 +147,8 @@ namespace TrayKit
         }
 
         protected override bool ShowWithoutActivation { get { return true; } }
+        [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int cmd);
+        [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
 
         protected override CreateParams CreateParams
         {
@@ -164,7 +167,8 @@ namespace TrayKit
             Size = new Size(ts.Width + 48, ts.Height + 24);
             Rectangle wa = Screen.FromPoint(Cursor.Position).WorkingArea;
             Location = new Point(wa.Left + (wa.Width - Width) / 2, wa.Bottom - Height - wa.Height / 10);
-            if (!Visible) Show();
+            if (!Visible) { ShowWindow(Handle, 4 /*SW_SHOWNOACTIVATE*/); Visible = true; }
+            SetWindowPos(Handle, new IntPtr(-1) /*HWND_TOPMOST*/, Left, Top, Width, Height, 0x0010 /*NOACTIVATE*/ | 0x0040 /*SHOWWINDOW*/);
             Native.RoundCorners(Handle);
             Invalidate();
             hide.Stop(); hide.Start();

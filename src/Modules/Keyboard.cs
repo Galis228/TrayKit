@@ -48,10 +48,13 @@ namespace TrayKit
 
         void Toggle()
         {
-            bool on = HpWmi.Backlight != true;
-            HpWmi.Backlight = on;
-            autoOff = false;
-            Osd.Show("Подсветка клавиатуры " + (on ? "включена" : "выключена"));
+            Background(() =>
+            {
+                bool on = HpWmi.Backlight != true;
+                HpWmi.Backlight = on;
+                blCached = on;
+                autoOff = false;
+            }, () => Osd.Show("Подсветка клавиатуры " + (blCached == true ? "включена" : "выключена")));
         }
 
         public override void Tick(int sec)
@@ -119,36 +122,77 @@ namespace TrayKit
         }
 
         bool? blCached;
+        bool colorsProbed;
+        int selZone = -1;   // зона, выбранная на схеме клавиатуры (-1 — все)
+
+        static readonly int[] IdleValues = { 0, 30, 60, 300 };
+
+        void SetBacklight(bool on)
+        {
+            blCached = on; autoOff = false;
+            Background(() => { HpWmi.Backlight = on; });
+        }
+
+        // Покрасить выбранную зону (или все) и сразу отправить цвета в BIOS.
+        void Paint(Color c)
+        {
+            var z = Zones();
+            for (int i = 0; i < 4; i++) if (selZone < 0 || selZone == i) { z[i] = c; Cfg.Set(K("Zone" + i), c); }
+            Cfg.Save();
+            ApplyColors(z);
+        }
+
+        void ApplyColors(Color[] z)
+        {
+            blCached = true; autoOff = false;
+            Background(() => { HpWmi.SetColors(z); HpWmi.Backlight = true; });
+        }
+
+        void PickCustom()
+        {
+            using (var d = new ColorDialog { FullOpen = true, Color = Zones()[selZone < 0 ? 0 : selZone] })
+                if (d.ShowDialog() == DialogResult.OK) Paint(d.Color);
+        }
+
+        void KbPage(FPage pg)
+        {
+            bool on = blCached == true;
+            pg.Item("Подсветка включена", () => SetBacklight(!on), on, "");
+            if (hasColors == true)
+            {
+                var z = Zones();
+                pg.Header(selZone < 0 ? "Цвет всей клавиатуры · нажмите на зону, чтобы выбрать её" : "Цвет зоны " + (selZone + 1) + " · нажмите ещё раз — вся клавиатура");
+                pg.Keys(z, selZone, v => selZone = v);
+                Color cur = z[selZone < 0 ? 0 : selZone];
+                bool same = true;
+                if (selZone < 0) for (int i = 1; i < 4; i++) if (z[i].ToArgb() != z[0].ToArgb()) same = false;
+                int sel = -1;
+                if (same) for (int i = 0; i < Presets.Length; i++) if (Presets[i].ToArgb() == cur.ToArgb()) sel = i;
+                pg.Swatches(Presets, sel, i => Paint(Presets[i]), PickCustom);
+                pg.Item("Применить мои цвета ещё раз", () => ApplyColors(Zones()), false, "");
+            }
+            else if (hasColors == null) pg.Info("Проверяю поддержку цветов…", "");
+            pg.Header("Автоматически");
+            int idle = I("IdleOff", 0, 0, 3600);
+            pg.Seg("Выключать при бездействии", new[] { "Нет", "30 с", "1 мин", "5 мин" }, Array.IndexOf(IdleValues, idle),
+                i => { Cfg.Set(K("IdleOff"), IdleValues[i]); Cfg.Save(); });
+            bool bat = B("OffOnBattery", false);
+            pg.Item("Выключать на батарее", () => { Cfg.Set(K("OffOnBattery"), !bat); Cfg.Save(); }, bat, "");
+            bool st = B("ApplyOnStart", false);
+            pg.Item("Применять цвета при запуске", () => { Cfg.Set(K("ApplyOnStart"), !st); Cfg.Save(); }, st, "");
+        }
 
         public override void Flyout(FPage p)
         {
             if (!HpWmi.Available) return;
-            if (p.Fresh) blCached = HpWmi.Backlight;
-            if (hasColors == null) hasColors = HpWmi.ColorTable() != null;
-            Action<FPage> colors = null;
-            if (hasColors == true)
-                colors = pg =>
+            if (p.Fresh)
+                Background(() =>
                 {
-                    pg.Item("Мои цвета зон", () => { HpWmi.SetColors(Zones()); HpWmi.Backlight = true; blCached = true; }, false, "\uE790");
-                    pg.Header("Один цвет для всей клавиатуры");
-                    Color cur = C("Zone0", DefZones[0]);
-                    bool same = true;
-                    for (int z = 1; z < 4; z++) if (C("Zone" + z, DefZones[z]).ToArgb() != cur.ToArgb()) same = false;
-                    for (int i = 0; i < Presets.Length; i++)
-                    {
-                        Color c = Presets[i];
-                        var it = pg.Item(PresetNames[i], () =>
-                        {
-                            HpWmi.SetColors(new[] { c, c, c, c });
-                            HpWmi.Backlight = true; blCached = true;
-                            for (int z = 0; z < 4; z++) Cfg.Set(K("Zone" + z), c);
-                            Cfg.Save();
-                        }, same && c.ToArgb() == cur.ToArgb());
-                        it.Swatch = c;
-                    }
-                };
-            p.Tile("\uE765", "Подсветка", blCached == true ? "Вкл" : blCached == false ? "Выкл" : "", blCached == true,
-                () => { bool v = blCached != true; HpWmi.Backlight = v; blCached = v; autoOff = false; }, colors);
+                    blCached = HpWmi.Backlight;
+                    if (!colorsProbed) { hasColors = HpWmi.ColorTable() != null; colorsProbed = true; }
+                });
+            string sub = blCached == true ? "Вкл" : blCached == false ? "Выкл" : "…";
+            p.Tile("", "Подсветка", sub, blCached == true, () => SetBacklight(blCached != true), KbPage);
         }
 
         public override void Settings(Page p)

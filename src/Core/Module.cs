@@ -66,6 +66,22 @@ namespace TrayKit
         public virtual void OnPowerChanged(bool onAc) { }
         public virtual void OnDisplayChanged() { }
 
+        // Медленная работа (BIOS HP, мониторы, устройства) — в фоне, чтобы панель не подвисала.
+        // После неё панель TrayKit перерисовывается с новыми данными.
+        protected void Background(Action work, Action done = null)
+        {
+            var ui = System.Threading.SynchronizationContext.Current;
+            System.Threading.ThreadPool.QueueUserWorkItem(_ =>
+            {
+                try { work(); } catch (Exception ex) { Log.Write(Id + ".Background", ex); }
+                if (ui != null) ui.Post(__ =>
+                {
+                    try { if (done != null) done(); } catch (Exception ex) { Log.Write(Id + ".Background", ex); }
+                    FlyoutForm.RefreshIfOpen();
+                }, null);
+            });
+        }
+
         // Удобные обёртки для ключей настроек модуля.
         protected string S(string key, string def) { return Cfg.Get(Id + "." + key, def); }
         protected int I(string key, int def, int min = int.MinValue, int max = int.MaxValue) { return Cfg.GetInt(Id + "." + key, def, min, max); }

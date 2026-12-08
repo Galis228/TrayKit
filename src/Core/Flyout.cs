@@ -227,7 +227,9 @@ namespace TrayKit
         public override float OnTarget { get { return IsOn ? 1 : 0; } }
         public override int Height(FStyle st) { return st.P(78); }
 
-        Rectangle Chevron(FStyle st) { return new Rectangle(R.Right - st.P(30), R.Y, st.P(30), st.P(40)); }
+        // Зона стрелки — правая полоса во всю высоту: нажатие на неё открывает подробности,
+        // на остальную плитку — включает/выключает.
+        Rectangle Chevron(FStyle st) { return new Rectangle(R.Right - st.P(34), R.Y, st.P(34), R.Height); }
         bool Split { get { return Page != null && Toggle != null; } }
 
         public override void Paint(Graphics g, FTheme t, FStyle st)
@@ -239,16 +241,22 @@ namespace TrayKit
             Color sub = FTheme.Mix(t.Sub, FTheme.Mix(t.AccentText, t.Accent, 0.3f), On);
             int pad = st.P(10);
             Gfx.Text(g, Glyph, st.Glyph, new Rectangle(R.X + pad, R.Y + st.P(10), st.P(22), st.P(22)), fg, Gfx.Center);
+            int textW = R.Width - pad * 2;
             if (Page != null)
             {
                 var ch = Chevron(st);
-                if (Split && ChevHover > 0.01f)
-                    using (var b = new SolidBrush(Color.FromArgb((int)(40 * ChevHover), fg))) g.FillRectangle(b, ch.X, ch.Y + st.P(6), ch.Width - st.P(6), ch.Height - st.P(10));
-                Gfx.Text(g, "", st.GlyphSmall, new Rectangle(ch.X, ch.Y + st.P(4), ch.Width - st.P(6), ch.Height - st.P(4)), fg, Gfx.Center);
+                if (Split)
+                {
+                    // Разделитель и своя подсветка у зоны стрелки — видно, что это отдельная кнопка.
+                    using (var pen = new Pen(Color.FromArgb(50, fg))) g.DrawLine(pen, ch.X, R.Y + st.P(12), ch.X, R.Bottom - st.P(12));
+                    if (ChevHover > 0.01f) Gfx.Fill(g, new Rectangle(ch.X + st.P(2), R.Y + st.P(4), ch.Width - st.P(6), R.Height - st.P(8)), st.P(6), Color.FromArgb((int)(45 * ChevHover), fg));
+                    textW = ch.X - R.X - pad - st.P(2);
+                }
+                Gfx.Text(g, "\uE76C", st.GlyphSmall, new Rectangle(ch.X, R.Y, ch.Width - st.P(2), R.Height), fg, Gfx.Center);
             }
-            Gfx.Text(g, Title, st.Normal, new Rectangle(R.X + pad, R.Bottom - st.P(38), R.Width - pad * 2, st.P(18)), fg, Gfx.Left);
+            Gfx.Text(g, Title, st.Normal, new Rectangle(R.X + pad, R.Bottom - st.P(38), textW, st.P(18)), fg, Gfx.Left);
             if (!string.IsNullOrEmpty(Sub))
-                Gfx.Text(g, Sub, st.Small, new Rectangle(R.X + pad, R.Bottom - st.P(21), R.Width - pad * 2, st.P(16)), sub, Gfx.Left);
+                Gfx.Text(g, Sub, st.Small, new Rectangle(R.X + pad, R.Bottom - st.P(21), textW, st.P(16)), sub, Gfx.Left);
         }
 
         public bool OnChevron(Point p, FStyle st) { return Page != null && Chevron(st).Contains(p); }
@@ -402,6 +410,137 @@ namespace TrayKit
         }
     }
 
+    // Схема клавиатуры с 4 зонами подсветки: зоны окрашены своими цветами, щелчок выбирает зону.
+    class FKeys : FNode
+    {
+        public Color[] Zones;
+        public int Selected = -1;          // -1 — выбрана вся клавиатура
+        public Action<int> Changed;
+        Rectangle board;
+        public override bool Interactive { get { return true; } }
+        public override int Height(FStyle st) { return st.P(118); }
+
+        // Доли ширины зон (как на OMEN: левая часть с WASD, середина, правая часть, цифровой блок).
+        static readonly float[] Split = { 0f, 0.30f, 0.58f, 0.78f, 1f };
+
+        public override void Paint(Graphics g, FTheme t, FStyle st)
+        {
+            board = new Rectangle(R.X, R.Y + st.P(2), R.Width, R.Height - st.P(24));
+            Gfx.Fill(g, board, st.P(8), t.Card);
+            var inner = new Rectangle(board.X + st.P(8), board.Y + st.P(8), board.Width - st.P(16), board.Height - st.P(16));
+            int rows = 5, gap = Math.Max(2, st.P(3));
+            int kh = (inner.Height - gap * (rows - 1)) / rows;
+            float ku = st.P(15);   // ширина обычной клавиши
+            var old = g.SmoothingMode;
+            for (int z = 0; z < 4; z++)
+            {
+                int x0 = inner.X + (int)(inner.Width * Split[z]), x1 = inner.X + (int)(inner.Width * Split[z + 1]);
+                bool sel = Selected == z || Selected < 0;
+                Color c = Zones[z];
+                // Клавиши светятся цветом зоны; невыбранные зоны приглушены.
+                Color key = FTheme.Mix(t.Dark ? Color.FromArgb(0x1A, 0x1A, 0x1A) : Color.FromArgb(0x50, 0x50, 0x50), c, sel ? 0.85f : 0.35f);
+                for (int r = 0; r < rows; r++)
+                {
+                    int y = inner.Y + r * (kh + gap);
+                    float x = x0 + (r == 0 ? 0 : (r % 2) * ku * 0.4f);
+                    if (z > 0) x = x0;
+                    while (x < x1 - gap)
+                    {
+                        float w = ku;
+                        if (r == 4 && z == 1) w = (x1 - x0) - gap;            // пробел
+                        if (x + w > x1 - gap) w = x1 - gap - x;
+                        if (w >= st.P(5)) Gfx.Fill(g, new Rectangle((int)x, y, (int)w, kh), st.P(2.5f), key);
+                        x += w + gap;
+                    }
+                }
+                if (Selected == z)
+                {
+                    var zr = new Rectangle(x0 - st.P(3), inner.Y - st.P(4), x1 - x0 + st.P(2), inner.Height + st.P(8));
+                    g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                    using (var path = Gfx.Round(zr, st.P(5))) using (var pen = new Pen(t.Accent, st.P(2))) g.DrawPath(pen, path);
+                    g.SmoothingMode = old;
+                }
+                Gfx.Text(g, "Зона " + (z + 1), st.Small, new Rectangle(x0, board.Bottom + st.P(2), x1 - x0, st.P(20)),
+                    Selected == z ? t.Accent : t.Sub, Gfx.Center);
+            }
+            if (Selected < 0)
+            {
+                g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                using (var path = Gfx.Round(board, st.P(8))) using (var pen = new Pen(t.Accent, st.P(2))) g.DrawPath(pen, path);
+                g.SmoothingMode = old;
+            }
+        }
+
+        public override void Click(Point p, FlyoutForm f)
+        {
+            if (board.Width <= 0) return;
+            float fx = (float)(p.X - board.X - 8) / Math.Max(1, board.Width - 16);
+            int z = 3;
+            for (int i = 0; i < 4; i++) if (fx < Split[i + 1]) { z = i; break; }
+            int v = Selected == z ? -1 : z;    // повторный щелчок по зоне — снова вся клавиатура
+            Selected = v;
+            f.Run(() => Changed(v), false);
+        }
+    }
+
+    // Ряд цветных кружков (готовые цвета) и кнопка «+» для своего цвета.
+    class FSwatches : FNode
+    {
+        public Color[] Colors;
+        public int Selected = -1;
+        public Action<int> Changed;
+        public Action Custom;
+        int cell, hot = -1;
+        public override bool Interactive { get { return true; } }
+        public override int Height(FStyle st) { return st.P(44); }
+
+        int Count { get { return Colors.Length + (Custom != null ? 1 : 0); } }
+
+        Rectangle Dot(int i, FStyle st)
+        {
+            cell = R.Width / Count;
+            int d = Math.Min(st.P(26), cell - st.P(4));
+            return new Rectangle(R.X + cell * i + (cell - d) / 2, R.Y + (R.Height - d) / 2, d, d);
+        }
+
+        public override void Paint(Graphics g, FTheme t, FStyle st)
+        {
+            var old = g.SmoothingMode;
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            for (int i = 0; i < Count; i++)
+            {
+                var r = Dot(i, st);
+                if (i < Colors.Length)
+                {
+                    using (var b = new SolidBrush(Colors[i])) g.FillEllipse(b, r);
+                    using (var p = new Pen(t.Border)) g.DrawEllipse(p, r);
+                    if (i == Selected)
+                    {
+                        var o = Rectangle.Inflate(r, st.P(3), st.P(3));
+                        using (var p = new Pen(t.Accent, st.P(2))) g.DrawEllipse(p, o);
+                    }
+                }
+                else
+                {
+                    using (var b = new SolidBrush(Hover > 0.01f ? t.CardHover : t.Card)) g.FillEllipse(b, r);
+                    using (var p = new Pen(t.Border)) g.DrawEllipse(p, r);
+                    Gfx.Text(g, "", st.GlyphSmall, r, t.Text, Gfx.Center);
+                }
+            }
+            g.SmoothingMode = old;
+        }
+
+        public override void Click(Point p, FlyoutForm f)
+        {
+            if (cell <= 0) return;
+            int i = (p.X - R.X) / cell;
+            if (i < 0 || i >= Count) return;
+            if (i >= Colors.Length) { f.Run(Custom, true); return; }
+            Selected = i;
+            f.Run(() => Changed(i), false);
+        }
+    }
+
     class FHeader : FNode
     {
         public string Text;
@@ -462,6 +601,16 @@ namespace TrayKit
         }
 
         public void Header(string text) { Add(new FHeader { Text = text }, "hdr:" + text); }
+
+        public FKeys Keys(Color[] zones, int selected, Action<int> changed)
+        {
+            return Add(new FKeys { Zones = zones, Selected = selected, Changed = changed }, "keys");
+        }
+
+        public FSwatches Swatches(Color[] colors, int selected, Action<int> changed, Action custom = null)
+        {
+            return Add(new FSwatches { Colors = colors, Selected = selected, Changed = changed, Custom = custom }, "swatches");
+        }
     }
 
     // ------------------------------------------------------------ окно панели
@@ -495,6 +644,8 @@ namespace TrayKit
             inst = new FlyoutForm();
             inst.Open();
         }
+
+        public static void RefreshIfOpen() { if (inst != null && !inst.IsDisposed && inst.Visible && !inst.closing && inst.dragging == null) inst.Rebuild(); }
 
         public static void CloseIfOpen() { if (inst != null && !inst.IsDisposed) inst.BeginClose(); }
 
