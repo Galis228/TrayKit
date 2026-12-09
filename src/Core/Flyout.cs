@@ -691,8 +691,19 @@ namespace TrayKit
             if (inst != null && !inst.IsDisposed && inst.Visible && !inst.closing) { inst.BeginClose(); return; }
             // Клик по иконке сначала отнимает фокус у панели (она закрывается) — не открываем её тут же снова.
             if ((DateTime.Now - closedAt).TotalMilliseconds < 350) return;
-            inst = new FlyoutForm();
-            inst.Open();
+            try
+            {
+                inst = new FlyoutForm();
+                inst.Open();
+            }
+            catch (Exception ex)
+            {
+                // Панель не должна молча не открываться: пишем причину в журнал и показываем её.
+                Log.Write("Flyout.Open", ex);
+                Osd.Show("Панель не открылась: " + ex.Message);
+                try { if (inst != null) inst.Dispose(); } catch { }
+                inst = null;
+            }
         }
 
         public static void RefreshIfOpen() { if (inst != null && !inst.IsDisposed && inst.Visible && !inst.closing && inst.dragging == null) inst.Rebuild(); }
@@ -763,7 +774,7 @@ namespace TrayKit
             bottom = wa.Bottom - St.P(12);
             baseLeft = wa.Right - W - St.P(12);
             Bounds = new Rectangle(baseLeft, bottom - (int)curH + St.P(18), W, (int)curH);
-            CreateHandle();
+            if (!IsHandleCreated) CreateHandle();   // окно уже создано в конструкторе (CreateGraphics)
             Alpha = 0;
             Show();
             Native.RoundCorners(Handle);
