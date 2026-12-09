@@ -18,6 +18,17 @@ namespace TrayKit
 
         readonly TrayIcon icon;
         bool lowNotified;
+        List<KeyValuePair<Guid, string>> plansCached;
+
+        void SetSaver(bool on)
+        {
+            if (!PowerPlans.SetSaver(on))
+            {
+                Osd.Show("Windows не дала переключить экономию энергии");
+                return;
+            }
+            Osd.Show("Экономия энергии " + (on ? "включена" : "выключена"));
+        }
         bool hasBattery, lastAc;
         double lastPct;
         double? lastRate;
@@ -101,6 +112,8 @@ namespace TrayKit
                 }
                 items.Add(modes);
             }
+            bool sv = PowerPlans.SaverOn;
+            items.Add(Ui.Item("Экономия энергии", () => SetSaver(!sv), sv));
         }
 
         public override void Flyout(FPage p)
@@ -112,21 +125,36 @@ namespace TrayKit
                     : lastAc ? "от сети" : "";
                 p.Stat("Батарея", Math.Round(lastPct) + " %", lastColor, sub, () => System.Diagnostics.Process.Start("ms-settings:batterysaver"));
             }
+            if (p.Fresh || plansCached == null) plansCached = PowerPlans.List();
             Guid? overlay = PowerPlans.Overlay();
+            bool saver = PowerPlans.SaverOn;
             string cur = null;
             if (overlay.HasValue) foreach (var o in PowerPlans.Overlays) if (o.Key == overlay.Value) cur = o.Value;
-            if (cur == null) { Guid a = PowerPlans.Active(); foreach (var pl in PowerPlans.List()) if (pl.Key == a) cur = pl.Value; }
-            p.Tile("\uEBA8", "Питание", cur ?? "", false, null, pg =>
+            if (cur == null) { Guid a = PowerPlans.Active(); foreach (var pl in plansCached) if (pl.Key == a) cur = pl.Value; }
+            // Плитка включает и выключает экономию энергии, стрелка открывает режимы и схемы.
+            p.Tile("\uEBA8", "Питание", saver ? "Экономия" : cur ?? "", saver, () => SetSaver(!PowerPlans.SaverOn), pg =>
             {
+                bool sv = PowerPlans.SaverOn;
+                pg.Item("Экономия энергии", () => SetSaver(!sv), sv, "\uEC48");
                 Guid? ov = PowerPlans.Overlay();
                 if (ov.HasValue)
                 {
-                    pg.Header("Режим питания");
-                    foreach (var m in PowerPlans.Overlays) { Guid g = m.Key; pg.Item(m.Value, () => PowerPlans.SetOverlay(g), g == ov.Value); }
+                    pg.Header(sv ? "Режим питания · выбор режима выключит экономию" : "Режим питания");
+                    foreach (var m in PowerPlans.Overlays)
+                    {
+                        Guid g = m.Key;
+                        pg.Item(m.Value, () =>
+                        {
+                            // Пока включена экономия, Windows держит свой режим и не даёт его сменить.
+                            if (PowerPlans.SaverOn) { PowerPlans.SetSaver(false); System.Threading.Thread.Sleep(300); }
+                            PowerPlans.SetOverlay(g);
+                        }, !sv && g == ov.Value);
+                    }
                 }
                 pg.Header("Схема питания");
                 Guid act = PowerPlans.Active();
-                foreach (var pl in PowerPlans.List()) { Guid g = pl.Key; pg.Item(pl.Value, () => PowerPlans.SetActive(g), g == act); }
+                foreach (var pl in plansCached) { Guid g = pl.Key; pg.Item(pl.Value, () => PowerPlans.SetActive(g), g == act); }
+                pg.Item("Параметры экономии энергии", () => System.Diagnostics.Process.Start("ms-settings:batterysaver"), false, "\uE713").CloseAfter = true;
                 pg.Item("Параметры питания Windows", () => System.Diagnostics.Process.Start("ms-settings:powersleep"), false, "\uE713").CloseAfter = true;
             });
         }
@@ -206,6 +234,40 @@ namespace TrayKit
         {
             try { Guid g; return PowerGetEffectiveOverlayScheme(out g) == 0 ? g : (Guid?)null; }
             catch { return null; }
+        }
+
+        // Экономия энергии (Windows 11) / экономия заряда (Windows 10).
+        // Состояние: реестр EnergySaverState, иначе флаг SystemStatusFlag. Переключение — через
+        // WNF-событие, которое публикует сама Windows (так же делает G-Helper).
+        [DllImport("ntdll.dll")] static extern int RtlPublishWnfStateData(ulong name, IntPtr type, byte[] buf, int len, IntPtr scope);
+        const ulong WnfEnergySaver = 0x41C6013DA3BC3075;
+        static bool? saverWanted;
+        static DateTime saverAt;
+
+        public static bool SaverOn
+        {
+            get
+            {
+                // Windows применяет переключение не мгновенно — пару секунд показываем то, что выбрали.
+                if (saverWanted.HasValue && (DateTime.Now - saverAt).TotalSeconds < 3) return saverWanted.Value;
+                try
+                {
+                    object v = Microsoft.Win32.Registry.GetValue(@"HKEY_LOCAL_MACHINE\System\CurrentControlSet\Control\Power", "EnergySaverState", null);
+                    if (v is int) return (int)v == 1;
+                }
+                catch { }
+                return Native.Power().SystemStatusFlag != 0;
+            }
+        }
+
+        public static bool SetSaver(bool on)
+        {
+            int rc;
+            try { rc = RtlPublishWnfStateData(WnfEnergySaver, IntPtr.Zero, BitConverter.GetBytes(on ? 1 : 2), 4, IntPtr.Zero); }
+            catch (Exception ex) { Log.Write("EnergySaver", ex); return false; }
+            if (rc != 0) { Log.Write("EnergySaver: NTSTATUS 0x" + rc.ToString("X8")); return false; }
+            saverWanted = on; saverAt = DateTime.Now;
+            return true;
         }
 
         public static void SetOverlay(Guid g)

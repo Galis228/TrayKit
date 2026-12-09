@@ -145,6 +145,9 @@ namespace TrayKit
             set { Set(CmdDefault, 0x27, new byte[] { value == true ? (byte)1 : (byte)0, 0, 0, 0 }); }
         }
 
+        // Фиксированные обороты: уровень в сотнях об/мин для CPU и GPU (как в OmenMon, команда 0x2E).
+        public static bool SetFanLevel(int cpu, int gpu) { return Set(CmdDefault, 0x2E, new byte[] { (byte)cpu, (byte)gpu, 0, 0 }); }
+
         // Обороты вентиляторов, об/мин. Пробуем два известных способа.
         public static int[] FanRpm()
         {

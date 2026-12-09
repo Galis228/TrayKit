@@ -1,6 +1,8 @@
 // Общий доступ к датчикам LibreHardwareMonitor. Открываются только те группы
 // железа, которые нужны включённым модулям, и каждое устройство обновляется
 // не чаще одного раза за тик, даже если его читают несколько модулей.
+// Само обновление (драйвер, NVAPI, батарея) идёт в фоновом потоке: интерфейс не ждёт датчики,
+// а модули читают значения, полученные на прошлом обновлении.
 using System;
 using System.Collections.Generic;
 using LibreHardwareMonitor.Hardware;
@@ -17,6 +19,11 @@ namespace TrayKit
         static int tick;
         static readonly Dictionary<IHardware, int> updatedAt = new Dictionary<IHardware, int>();
 
+        static readonly object gate = new object();
+        static readonly List<IHardware> wanted = new List<IHardware>();
+        static readonly System.Threading.AutoResetEvent kick = new System.Threading.AutoResetEvent(false);
+        static System.Threading.Thread worker;
+
         public static string Error;
         // Меняется при каждом переоткрытии — модули по нему пересобирают списки датчиков.
         public static int Version;
@@ -24,7 +31,12 @@ namespace TrayKit
         public static void Configure(HwNeeds needs)
         {
             if (needs == open && (pc != null || needs == HwNeeds.None)) return;
-            Close();
+            lock (gate) ConfigureLocked(needs);
+        }
+
+        static void ConfigureLocked(HwNeeds needs)
+        {
+            CloseLocked();
             open = needs;
             if (needs == HwNeeds.None) return;
             try
@@ -63,12 +75,34 @@ namespace TrayKit
             int t;
             if (updatedAt.TryGetValue(hw, out t) && t == tick) return;
             updatedAt[hw] = tick;
-            try
+            lock (wanted) if (!wanted.Contains(hw)) wanted.Add(hw);
+            if (worker == null)
             {
-                hw.Update();
-                foreach (var sub in hw.SubHardware) sub.Update();
+                worker = new System.Threading.Thread(Work) { IsBackground = true, Name = "Hw", Priority = System.Threading.ThreadPriority.BelowNormal };
+                worker.Start();
             }
-            catch { }
+            kick.Set();
+        }
+
+        static void Work()
+        {
+            while (true)
+            {
+                kick.WaitOne();
+                IHardware[] list;
+                lock (wanted) { list = wanted.ToArray(); wanted.Clear(); }
+                lock (gate)
+                {
+                    if (pc == null) continue;
+                    foreach (var hw in list)
+                        try
+                        {
+                            hw.Update();
+                            foreach (var sub in hw.SubHardware) sub.Update();
+                        }
+                        catch { }
+                }
+            }
         }
 
         // Все датчики устройства, включая вложенные.
@@ -84,8 +118,11 @@ namespace TrayKit
             return t == HardwareType.GpuNvidia || t == HardwareType.GpuAmd || t == HardwareType.GpuIntel;
         }
 
-        public static void Close()
+        public static void Close() { lock (gate) CloseLocked(); }
+
+        static void CloseLocked()
         {
+            lock (wanted) wanted.Clear();
             if (pc != null) try { pc.Close(); } catch { }
             pc = null;
             updatedAt.Clear();

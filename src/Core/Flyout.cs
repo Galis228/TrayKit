@@ -274,6 +274,7 @@ namespace TrayKit
         public string Glyph, Label;
         public int Min, Max, Value;
         public Action<int> Changed;
+        public Func<int, string> Format;   // текст значения справа (по умолчанию — число)
         Rectangle track;
         public override bool Interactive { get { return true; } }
         public override int Height(FStyle st) { return st.P(Label == null ? 44 : 60); }
@@ -288,9 +289,10 @@ namespace TrayKit
             }
             var row = new Rectangle(R.X, top, R.Width, R.Bottom - top);
             Gfx.Text(g, Glyph, st.Glyph, new Rectangle(row.X, row.Y, st.P(32), row.Height), t.Text, Gfx.Center);
-            Gfx.Text(g, Value.ToString(), st.Normal, new Rectangle(row.Right - st.P(36), row.Y, st.P(36), row.Height), t.Text, Gfx.Right);
+            int vw = st.P(Format != null ? 84 : 36);
+            Gfx.Text(g, Format != null ? Format(Value) : Value.ToString(), st.Normal, new Rectangle(row.Right - vw, row.Y, vw, row.Height), t.Text, Gfx.Right);
             int th = st.P(4);
-            track = new Rectangle(row.X + st.P(42), row.Y + row.Height / 2 - th / 2, row.Width - st.P(42) - st.P(48), th);
+            track = new Rectangle(row.X + st.P(42), row.Y + row.Height / 2 - th / 2, row.Width - st.P(42) - vw - st.P(12), th);
             float frac = Max > Min ? (float)(Value - Min) / (Max - Min) : 0;
             Gfx.Fill(g, track, th / 2f, t.Track);
             Gfx.Fill(g, new Rectangle(track.X, track.Y, (int)(track.Width * frac), th), th / 2f, t.Accent);
@@ -727,12 +729,31 @@ namespace TrayKit
             {
                 var cp = base.CreateParams;
                 cp.ExStyle |= 0x80;            // WS_EX_TOOLWINDOW — нет в Alt+Tab
+                cp.ExStyle |= 0x80000;         // WS_EX_LAYERED — прозрачность задаём сами, без пересоздания стиля
                 cp.ClassStyle |= 0x20000;      // CS_DROPSHADOW — тень (Windows 10)
+                cp.ClassStyle &= ~0x8;         // без CS_DBLCLKS: быстрые повторные нажатия — обычные клики
                 return cp;
             }
         }
 
         int W { get { return St.P(372); } }
+
+        // Прозрачность через SetLayeredWindowAttributes. Свойство Opacity у WinForms при переходе
+        // через 1.0 снимает и снова ставит WS_EX_LAYERED — окно перерисовывается целиком и дёргается.
+        [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool SetLayeredWindowAttributes(IntPtr h, uint key, byte alpha, uint flags);
+        float alpha = -1;
+        float Alpha
+        {
+            get { return alpha; }
+            set
+            {
+                value = Math.Max(0, Math.Min(1, value));
+                if (Math.Abs(value - alpha) < 0.002f || !IsHandleCreated) return;
+                alpha = value;
+                try { SetLayeredWindowAttributes(Handle, 0, (byte)(value * 255), 2 /*LWA_ALPHA*/); }
+                catch (EntryPointNotFoundException) { Opacity = value; }   // не Windows (тесты под Mono)
+            }
+        }
 
         void Open()
         {
@@ -742,7 +763,8 @@ namespace TrayKit
             bottom = wa.Bottom - St.P(12);
             baseLeft = wa.Right - W - St.P(12);
             Bounds = new Rectangle(baseLeft, bottom - (int)curH + St.P(18), W, (int)curH);
-            Opacity = 0;
+            CreateHandle();
+            Alpha = 0;
             Show();
             Native.RoundCorners(Handle);
             Activate();
@@ -918,15 +940,15 @@ namespace TrayKit
             {
                 float t = (float)(now - closeStart).TotalMilliseconds / CloseMs;
                 if (t >= 1) { animTimer.Stop(); refresh.Stop(); Close(); return; }
-                Opacity = 1 - t;
+                Alpha = 1 - t;
                 Top = bottom - (int)curH + (int)(St.P(10) * t);
                 return;
             }
 
             float ot = (float)(now - openStart).TotalMilliseconds / OpenMs;
             float slide = 0;
-            if (ot < 1) { busy = true; Opacity = Ease(ot); slide = (1 - Ease(ot)) * St.P(18); }
-            else if (Opacity < 1) Opacity = 1;
+            if (ot < 1) { busy = true; Alpha = Ease(ot); slide = (1 - Ease(ot)) * St.P(18); }
+            else Alpha = 1;
 
             if (Math.Abs(curH - targetH) > 0.5f) { curH += (targetH - curH) * 0.3f; busy = true; }
             else curH = targetH;
@@ -994,7 +1016,6 @@ namespace TrayKit
         // ---------------------------------------------- мышь
         FNode HitNode(Point p)
         {
-            if (oldPage != null) return null;
             foreach (var n in page.Nodes) if (n.Interactive && n.R.Contains(p)) return n;
             return null;
         }
@@ -1022,10 +1043,16 @@ namespace TrayKit
 
         protected override void OnMouseLeave(EventArgs e) { mouse = new Point(-1, -1); UpdateHover(); }
 
+        FNode pressed;
+
         protected override void OnMouseDown(MouseEventArgs e)
         {
             if (e.Button != MouseButtons.Left) return;
+            // Нажатие во время перехода между страницами — сразу заканчиваем анимацию, чтобы клик не пропал.
+            if (oldPage != null) { oldPage = null; Invalidate(); }
+            mouse = e.Location;
             var n = HitNode(e.Location);
+            pressed = n;
             if (n != null && n.Drag(e.Location, this, true)) { dragging = n; Capture = true; Invalidate(); }
         }
 
@@ -1034,6 +1061,10 @@ namespace TrayKit
             if (dragging != null) { dragging = null; Capture = false; UpdateHover(); return; }
             if (e.Button != MouseButtons.Left) return;
             var n = HitNode(e.Location);
+            // Страница могла перестроиться (обновление раз в секунду) между нажатием и отпусканием —
+            // тогда ищем тот же элемент по ключу.
+            if (n == null && pressed != null) n = page.Nodes.FirstOrDefault(x => x.Key == pressed.Key && x.R.Contains(e.Location));
+            pressed = null;
             if (n != null) n.Click(e.Location, this);
         }
 

@@ -68,9 +68,11 @@ namespace TrayKit
                 if (!autoOff && !idleChecked && idle >= idleLimit)
                 {
                     idleChecked = true;   // состояние спрашиваем у BIOS один раз за период бездействия
-                    if (HpWmi.Backlight == true) { HpWmi.Backlight = false; autoOff = true; }
+                    bool off = false;
+                    Background(() => { if (HpWmi.Backlight == true) { HpWmi.Backlight = false; off = true; } },
+                        () => { if (off) { autoOff = true; blCached = false; } });
                 }
-                else if (autoOff && idle < 2) { HpWmi.Backlight = true; autoOff = false; }
+                else if (autoOff && idle < 2) { autoOff = false; blCached = true; Background(() => { HpWmi.Backlight = true; }); }
             }
         }
 
@@ -78,8 +80,7 @@ namespace TrayKit
         {
             if (!HpWmi.Available || onAc == lastAc) return;
             lastAc = onAc;
-            if (!onAc && B("OffOnBattery", false)) { HpWmi.Backlight = false; }
-            if (onAc && B("OffOnBattery", false)) { HpWmi.Backlight = true; autoOff = false; }
+            if (B("OffOnBattery", false)) { blCached = onAc; autoOff = false; Background(() => { HpWmi.Backlight = onAc; }); }
         }
 
         public override void Menu(ToolStripItemCollection items)

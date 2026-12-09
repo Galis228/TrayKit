@@ -25,6 +25,7 @@ namespace TrayKit
             if (!HpWmi.Available) return;
             lastAc = Native.OnAc;
             if (B("ApplyOnStart", true)) ApplyForPower(lastAc, true);
+            if (FanStep > 0) WantFan(FanStep);
         }
 
         int Version
@@ -77,9 +78,18 @@ namespace TrayKit
 
         public override void Tick(int sec)
         {
-            if (!HpWmi.Available || !B("ShowIcon", false)) { icon.Visible = false; return; }
+            if (!HpWmi.Available) return;
+            // BIOS со временем забирает управление обратно — фиксированные обороты подтверждаем каждые 10 с.
+            int fs = FanStep;
+            if (fs > 0 && fs < FanSteps && !fanWorking && (DateTime.Now - fanApplied).TotalSeconds >= 10) WantFan(fs);
+            if (!B("ShowIcon", false)) { icon.Visible = false; return; }
             if (sec % I("IntervalSec", 3, 1, 60) != 0) return;
-            var rpm = HpWmi.FanRpm();
+            ReadRpm(UpdateIcon);
+        }
+
+        void UpdateIcon()
+        {
+            var rpm = rpmCached;
             if (rpm == null) { icon.Set("--", C("Color", Color.FromArgb(0xB0, 0xBE, 0xC5)), "Вентиляторы: нет данных"); return; }
             int max = Math.Max(rpm[0], rpm[1]);
             // В иконку помещаются 2 цифры — показываем тысячи об/мин с десятыми: 3.4 = 3400 об/мин.
@@ -98,51 +108,106 @@ namespace TrayKit
                 m.DropDownItems.Add(Ui.Item(ModeNames[i], () => SetMode(id), cur == id));
             }
             m.DropDownItems.Add(new ToolStripSeparator());
-            bool? max = HpWmi.MaxFan;
-            m.DropDownItems.Add(Ui.Item("Максимальные обороты", () =>
-            {
-                HpWmi.MaxFan = max != true;
-                Osd.Show("Максимальные обороты: " + (max != true ? "вкл" : "выкл"));
-            }, max == true));
-            var rpm = HpWmi.FanRpm();
+            int fs = FanStep;
+            m.DropDownItems.Add(Ui.Item("Вентиляторы: авто", () => SetFan(0), fs == 0));
+            m.DropDownItems.Add(Ui.Item("Максимальные обороты", () => SetFan(FanSteps), fs >= FanSteps));
+            var rpm = rpmCached;
             if (rpm != null) m.DropDownItems.Add(Ui.Info("CPU " + rpm[0] + " · GPU " + rpm[1] + " об/мин"));
             items.Add(m);
         }
 
-        bool? maxCached;
         int[] rpmCached;
 
-        // Состояние «макс. оборотов». BIOS не на всех моделях честно сообщает его (0x26 может
-        // отвечать «выкл», когда вентиляторы на максимуме), поэтому помним и то, что включили сами.
-        bool MaxOn { get { return maxCached == true || B("MaxFanOn", false); } }
-
-        void SetMax(bool v)
+        // ---------------------------------------------- скорость вентиляторов
+        // Ползунок: 0 — авто (управляет BIOS), 1…9 — фиксированные обороты, 10 — максимум.
+        const int FanSteps = 10;
+        int FanStep
         {
-            maxCached = v;
-            Cfg.Set(K("MaxFanOn"), v); Cfg.Save();
-            Osd.Show("Максимальные обороты: " + (v ? "вкл" : "выкл"));
-            Background(() => { HpWmi.MaxFan = v; System.Threading.Thread.Sleep(1500); rpmCached = HpWmi.FanRpm(); });
+            get
+            {
+                // Перенос старой настройки «макс. обороты».
+                if (Cfg.Get(K("Fan"), null) == null && B("MaxFanOn", false)) return FanSteps;
+                return I("Fan", 0, 0, FanSteps);
+            }
+        }
+        int FanTop { get { return I("FanTop", 55, 30, 80); } }   // максимум, сотни об/мин (узнаём в режиме «Макс»)
+
+        int Level(int step) { return 20 + (FanTop - 2 - 20) * (step - 1) / (FanSteps - 2); }
+
+        string FanText(int step)
+        {
+            if (step <= 0) return "Авто";
+            if (step >= FanSteps) return "Макс";
+            return Level(step) * 100 + " об/мин";
+        }
+
+        int pendingStep = -1;
+        bool fanWorking;
+        DateTime fanApplied;
+
+        void SetFan(int step)
+        {
+            Cfg.Set(K("Fan"), step); Cfg.Set(K("MaxFanOn"), step >= FanSteps);
+            WantFan(step);
+        }
+
+        // Команды BIOS медленные: пока одна выполняется, копим только последнее положение ползунка.
+        void WantFan(int step)
+        {
+            System.Threading.Interlocked.Exchange(ref pendingStep, step);
+            if (fanWorking) return;
+            fanWorking = true;
+            Background(() =>
+            {
+                int st;
+                while ((st = System.Threading.Interlocked.Exchange(ref pendingStep, -1)) != -1) ApplyFan(st);
+            }, () =>
+            {
+                fanWorking = false;
+                fanApplied = DateTime.Now;
+                Cfg.Save();
+                if (pendingStep != -1) WantFan(pendingStep);
+            });
+        }
+
+        void ApplyFan(int step)
+        {
+            if (step >= FanSteps) { HpWmi.MaxFan = true; return; }
+            if (HpWmi.MaxFan != false) HpWmi.MaxFan = false;
+            if (step <= 0) HpWmi.SetFanMode(Code(S("Mode", "default")));   // вернуть управление BIOS
+            else { int l = Level(step); HpWmi.SetFanLevel(l, l); }
+        }
+
+        void ReadRpm(Action done = null)
+        {
+            Background(() => { rpmCached = HpWmi.FanRpm(); }, () =>
+            {
+                // В режиме «Макс» запоминаем предельные обороты — по ним размечен ползунок.
+                if (FanStep >= FanSteps && rpmCached != null)
+                {
+                    int top = Math.Max(rpmCached[0], rpmCached[1]) / 100;
+                    if (top >= 30 && top <= 80 && top != FanTop) { Cfg.Set(K("FanTop"), top); Cfg.Save(); }
+                }
+                if (done != null) done();
+            });
         }
 
         public override void Flyout(FPage p)
         {
             if (!HpWmi.Available) return;
-            if (p.Fresh) Background(() => { bool? m = HpWmi.MaxFan; if (m == true) maxCached = true; rpmCached = HpWmi.FanRpm(); });
+            if (p.Fresh) ReadRpm();
             string cur = S("Mode", "");
             int ci = Array.IndexOf(ModeIds, cur);
-            p.Tile("\uE945", "Режим OMEN", ci >= 0 ? ModeNames[ci] : "не выбран", cur == "performance", null, pg =>
+            p.Tile("", "Режим OMEN", ci >= 0 ? ModeNames[ci] : "не выбран", cur == "performance", null, pg =>
             {
                 string c = S("Mode", "");
                 for (int i = 0; i < ModeIds.Length; i++) { string id = ModeIds[i]; pg.Item(ModeNames[i], () => SetMode(id, true), c == id); }
-                pg.Header("Вентиляторы");
-                bool mx = MaxOn;
-                pg.Item("Максимальные обороты", () => SetMax(!mx), mx);
                 var r = rpmCached;
-                if (r != null) pg.Info("CPU " + r[0] + " · GPU " + r[1] + " об/мин", "\uE7AD");
+                if (r != null) { pg.Header("Вентиляторы сейчас"); pg.Info("CPU " + r[0] + " · GPU " + r[1] + " об/мин", ""); }
             });
-            bool on = MaxOn;
-            p.Tile("\uE7AD", "Макс. обороты", (on ? "Вкл" : "Выкл") + (rpmCached != null ? " · " + Math.Max(rpmCached[0], rpmCached[1]) + " об/мин" : ""), on,
-                () => SetMax(!MaxOn));
+            string label = "Вентиляторы" + (rpmCached != null ? " · сейчас " + Math.Max(rpmCached[0], rpmCached[1]) + " об/мин" : "");
+            var sl = p.Slider("", label, 0, FanSteps, FanStep, SetFan);
+            sl.Format = FanText;
         }
 
         public override void Settings(Page p)
