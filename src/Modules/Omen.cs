@@ -82,10 +82,10 @@ namespace TrayKit
         public override void Tick(int sec)
         {
             if (!HpWmi.Available) return;
-            // BIOS со временем забирает управление обратно — фиксированные обороты подтверждаем каждые 10 с.
+            // И фиксированный уровень, и максимум BIOS держит ~2 мин после последней команды,
+            // потом возвращает свою кривую (вентиляторы могут встать) — подтверждаем раз в 30 с.
             int fs = FanStep;
-            // Уровень BIOS держит ~2 мин после последней команды — подтверждаем раз в 30 с.
-            if (fs > 0 && fs < FanSteps && !fanWorking && !fanTesting && (DateTime.Now - fanApplied).TotalSeconds >= 30) WantFan(fs);
+            if (fs > 0 && !fanWorking && !fanTesting && (DateTime.Now - fanApplied).TotalSeconds >= 30) WantFan(fs);
             if (!B("ShowIcon", false)) { icon.Visible = false; return; }
             if (sec % I("IntervalSec", 3, 1, 60) != 0) return;
             ReadRpm(UpdateIcon);
@@ -188,7 +188,8 @@ namespace TrayKit
         {
             int rc = 0;
             bool repeat = step == appliedStep;
-            if (step >= FanSteps) { if (!repeat) rc = HpWmi.SetMaxFan(true); }
+            // Максимум подтверждаем тем же «вкл»: выключать его перед повтором нельзя (см. ниже).
+            if (step >= FanSteps) rc = HpWmi.SetMaxFan(true);
             else if (repeat)
             {
                 // Повторное подтверждение — только сам уровень. «Выключить максимум» здесь нельзя:

@@ -156,7 +156,15 @@ namespace TrayKit
             return SetRc(CmdDefault, 0x2E, new byte[] { (byte)cpu, (byte)gpu, 0, 0 });
         }
 
-        public static int SetMaxFan(bool on) { return SetRc(CmdDefault, 0x27, new byte[] { on ? (byte)1 : (byte)0, 0, 0, 0 }); }
+        // Максимальные обороты. Как и с уровнем, на OMEN 16 команда без предварительного запроса
+        // числа вентиляторов (0x10) срабатывает только через ~90 с, а с ним — сразу.
+        // BIOS держит максимум ~2 мин после последней команды, потом вентиляторы останавливаются:
+        // его нужно подтверждать (повторное «вкл» оборотов не сбивает).
+        public static int SetMaxFan(bool on)
+        {
+            if (on) { byte[] o; Call(CmdDefault, 0x10, new byte[] { 0 }, 4, out o); }
+            return SetRc(CmdDefault, 0x27, new byte[] { on ? (byte)1 : (byte)0, 0, 0, 0 });
+        }
 
         public static int SetRc(uint command, uint type, byte[] input)
         {
