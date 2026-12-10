@@ -25,7 +25,7 @@ namespace TrayKit
             if (!HpWmi.Available) return;
             lastAc = Native.OnAc;
             if (B("ApplyOnStart", true)) ApplyForPower(lastAc, true);
-            if (FanStep > 0) WantFan(FanStep);
+            if (FanStep > 0 && !fanWorking) WantFan(FanStep);   // если режим не менялся (SetMode сам ставит обороты)
         }
 
         int Version
@@ -59,6 +59,9 @@ namespace TrayKit
                 return;
             }
             Cfg.Set(K("Mode"), mode); Cfg.Save();
+            // Смена режима сбрасывает обороты на кривую BIOS — снова ставим выбранные на ползунке.
+            int fs = FanStep;
+            if (fs > 0) { appliedStep = -1; WantFan(fs); }
             if (!quiet) Osd.Show("Режим: " + ModeNames[Array.IndexOf(ModeIds, mode)]);
         }
 
@@ -81,8 +84,8 @@ namespace TrayKit
             if (!HpWmi.Available) return;
             // BIOS со временем забирает управление обратно — фиксированные обороты подтверждаем каждые 10 с.
             int fs = FanStep;
-            // Уровень BIOS держит ~2 мин после последней команды — повторяем каждые 15 с.
-            if (fs > 0 && fs < FanSteps && !fanWorking && !fanTesting && (DateTime.Now - fanApplied).TotalSeconds >= 15) WantFan(fs);
+            // Уровень BIOS держит ~2 мин после последней команды — подтверждаем раз в 30 с.
+            if (fs > 0 && fs < FanSteps && !fanWorking && !fanTesting && (DateTime.Now - fanApplied).TotalSeconds >= 30) WantFan(fs);
             if (!B("ShowIcon", false)) { icon.Visible = false; return; }
             if (sec % I("IntervalSec", 3, 1, 60) != 0) return;
             ReadRpm(UpdateIcon);
@@ -179,19 +182,28 @@ namespace TrayKit
 
         string fanError, shownError;
 
+        int appliedStep = -1;   // что уже отправлено в BIOS (меняется только в фоновом потоке)
+
         void ApplyFan(int step)
         {
-            int rc;
-            if (step >= FanSteps) rc = HpWmi.SetMaxFan(true);
+            int rc = 0;
+            bool repeat = step == appliedStep;
+            if (step >= FanSteps) { if (!repeat) rc = HpWmi.SetMaxFan(true); }
+            else if (repeat)
+            {
+                // Повторное подтверждение — только сам уровень. «Выключить максимум» здесь нельзя:
+                // BIOS на мгновение возвращается к своей кривой, и вентиляторы останавливаются.
+                if (step > 0) { int l = Level(step); rc = HpWmi.SetFanLevel(l, l); }
+            }
             else
             {
-                // Максимум выключаем всегда: BIOS не на всех моделях честно сообщает, включён ли он.
+                // При смене положения максимум выключаем всегда: BIOS не сообщает честно, включён ли он.
                 rc = HpWmi.SetMaxFan(false);
                 // «Авто»: перестаём повторять уровень — BIOS сам возвращает свою кривую через ~2 мин.
-                // Режим переприменяем, на части моделей это возвращает управление сразу.
                 if (step <= 0) HpWmi.SetFanMode(Code(S("Mode", "default")));
                 else { int l = Level(step); rc = HpWmi.SetFanLevel(l, l); }
             }
+            appliedStep = step;
             fanError = rc == 0 ? null : "BIOS не принял команду вентиляторов (код " + rc + ")";
         }
 
@@ -240,6 +252,7 @@ namespace TrayKit
             Background(() => report = HpWmi.FanTest(t => { if (ui != null) ui.Post(_ => Osd.Show(t), null); }), () =>
             {
                 fanTesting = false;
+                appliedStep = -1;   // тест менял состояние BIOS — отправить выбранное положение полностью
                 if (FanStep > 0) WantFan(FanStep);   // вернуть выбранную на ползунке скорость
                 try { Clipboard.SetText(report ?? ""); } catch { }
                 MessageBox.Show((report ?? "") + "\nОтчёт скопирован в буфер обмена. Напишите также, на каком шаге (A, B, C, D) вентиляторы зашумели.", "TrayKit — тест вентиляторов");
