@@ -81,7 +81,8 @@ namespace TrayKit
             if (!HpWmi.Available) return;
             // BIOS со временем забирает управление обратно — фиксированные обороты подтверждаем каждые 10 с.
             int fs = FanStep;
-            if (fs > 0 && fs < FanSteps && !fanWorking && (DateTime.Now - fanApplied).TotalSeconds >= 10) WantFan(fs);
+            // Уровень BIOS держит ~2 мин после последней команды — повторяем каждые 15 с.
+            if (fs > 0 && fs < FanSteps && !fanWorking && (DateTime.Now - fanApplied).TotalSeconds >= 15) WantFan(fs);
             if (!B("ShowIcon", false)) { icon.Visible = false; return; }
             if (sec % I("IntervalSec", 3, 1, 60) != 0) return;
             ReadRpm(UpdateIcon);
@@ -186,7 +187,9 @@ namespace TrayKit
             {
                 // Максимум выключаем всегда: BIOS не на всех моделях честно сообщает, включён ли он.
                 rc = HpWmi.SetMaxFan(false);
-                if (step <= 0) HpWmi.SetFanMode(Code(S("Mode", "default")));   // вернуть управление BIOS
+                // «Авто»: перестаём повторять уровень — BIOS сам возвращает свою кривую через ~2 мин.
+                // Режим переприменяем, на части моделей это возвращает управление сразу.
+                if (step <= 0) HpWmi.SetFanMode(Code(S("Mode", "default")));
                 else { int l = Level(step); rc = HpWmi.SetFanLevel(l, l); }
             }
             fanError = rc == 0 ? null : "BIOS не принял команду вентиляторов (код " + rc + ")";

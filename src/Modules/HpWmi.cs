@@ -147,7 +147,14 @@ namespace TrayKit
 
         // Фиксированные обороты: уровень в сотнях об/мин для CPU и GPU (как в OmenMon, команда 0x2E).
         // Возвращает код BIOS (0 — принято). Если короткий вызов не принят, пробуем как KeyLight — через hpqBIOSInt128.
-        public static int SetFanLevel(int cpu, int gpu) { return SetRc(CmdDefault, 0x2E, new byte[] { (byte)cpu, (byte)gpu, 0, 0 }); }
+        // На новых OMEN BIOS отвечает «принято», но игнорирует уровень, пока перед ним не спросили число
+        // вентиляторов (0x10) — так делает OmenMon-Reborn. Уровень держится ~2 мин, потом снова решает BIOS.
+        public static int SetFanLevel(int cpu, int gpu)
+        {
+            byte[] o;
+            Call(CmdDefault, 0x10, new byte[] { 0 }, 4, out o);
+            return SetRc(CmdDefault, 0x2E, new byte[] { (byte)cpu, (byte)gpu, 0, 0 });
+        }
 
         public static int SetMaxFan(bool on) { return SetRc(CmdDefault, 0x27, new byte[] { on ? (byte)1 : (byte)0, 0, 0, 0 }); }
 
@@ -195,6 +202,7 @@ namespace TrayKit
             q("Таблица цветов", CmdKeyboard, 0x02, null, 128);
             q("Вентилятор 0 (0x11)", CmdDefault, 0x11, new byte[] { 0, 0, 0, 0 }, 4);
             q("Вентилятор 1 (0x11)", CmdDefault, 0x11, new byte[] { 1, 0, 0, 0 }, 4);
+            q("Число вентиляторов (0x10)", CmdDefault, 0x10, new byte[] { 0 }, 4);
             q("Уровни вентиляторов", CmdDefault, 0x2D, null, 128);
             q("Макс. обороты", CmdDefault, 0x26, null, 128);
             return sb.ToString();
