@@ -11,6 +11,7 @@ namespace TrayKit
     {
         public const uint CmdDefault = 0x20008;   // вентиляторы, режимы, сведения о системе
         public const uint CmdKeyboard = 0x20009;  // подсветка клавиатуры
+        public const uint CmdRead = 1, CmdWrite = 2;  // общие команды BIOS обычных ноутбуков HP
 
         static bool? available;
         static ManagementObject bios;
@@ -192,6 +193,16 @@ namespace TrayKit
             return r.Count == 2 && (r[0] > 0 || r[1] > 0) && r[0] < 10000 && r[1] < 10000 ? r.ToArray() : null;
         }
 
+        // Тепловой профиль обычных ноутбуков HP (Pavilion, Envy и др.), как в драйвере hp-wmi Linux:
+        // 0 — производительность, 1 — сбалансированный, 2 — холодный, 3 — тихий. -1 — не поддерживается.
+        public static int ThermalProfile()
+        {
+            var d = Get(CmdRead, 0x4C, new byte[4], 4);
+            return d == null ? -1 : d[0];
+        }
+
+        public static bool SetThermalProfile(int v) { return SetRc(CmdWrite, 0x4C, new byte[] { (byte)v, 0, 0, 0 }) == 0; }
+
         // Умеет ли BIOS ручные обороты. Только чтение: на OMEN/Victus 0x2D отвечает уровнями,
         // на Pavilion и других — кодом ошибки (там работает лишь «макс. обороты»).
         public static bool FanLevelsSupported()
@@ -269,6 +280,7 @@ namespace TrayKit
             q("Вентилятор 0 (0x11)", CmdDefault, 0x11, new byte[] { 0, 0, 0, 0 }, 4);
             q("Вентилятор 1 (0x11)", CmdDefault, 0x11, new byte[] { 1, 0, 0, 0 }, 4);
             q("Число вентиляторов (0x10)", CmdDefault, 0x10, new byte[] { 0 }, 4);
+            q("Тепловой профиль (0x4C)", CmdRead, 0x4C, new byte[4], 4);
             q("Уровни вентиляторов", CmdDefault, 0x2D, null, 128);
             q("Макс. обороты", CmdDefault, 0x26, null, 128);
             return sb.ToString();

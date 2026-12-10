@@ -27,11 +27,17 @@ namespace TrayKit
             if (B("ApplyOnStart", true)) ApplyForPower(lastAc, true);
             if (FanStep > 0 && !fanWorking) WantFan(FanStep);
             if (levels == null)
-                Background(() => { levels = HpWmi.FanLevelsSupported(); }, () =>
+                Background(() =>
+                {
+                    levels = HpWmi.FanLevelsSupported();
+                    if (levels == false) { profileCached = HpWmi.ThermalProfile(); hpProfile = profileCached >= 0; }
+                }, () =>
                 {
                     // Фиксированные обороты, выбранные раньше, на таком BIOS не работают — возвращаем «Авто».
                     int fs = FanStep;
                     if (levels == false && fs > 0 && fs < FanSteps) { Cfg.Set(K("Fan"), 0); Cfg.Save(); }
+                    // На обычном HP команда максимума принимается, но ничего не делает — не шлём её зря.
+                    if (hpProfile == true && fs > 0) { Cfg.Set(K("Fan"), 0); Cfg.Set(K("MaxFanOn"), false); Cfg.Save(); }
                 });   // если режим не менялся (SetMode сам ставит обороты)
         }
 
@@ -191,6 +197,22 @@ namespace TrayKit
         string fanError, shownError;
 
         bool? levels;           // поддерживает ли BIOS ручные обороты (null — ещё не проверили)
+        bool? hpProfile;        // обычный HP: вместо режимов OMEN — тепловой профиль (0x4C)
+        int profileCached = -1;
+
+        static readonly int[] ProfileIds = { 1, 0, 3, 2 };
+        static readonly string[] ProfileNames = { "Сбалансированный", "Производительность", "Тихий", "Холодный" };
+
+        string ProfileName(int v) { int i = Array.IndexOf(ProfileIds, v); return i >= 0 ? ProfileNames[i] : "не выбран"; }
+
+        void SetProfile(int v)
+        {
+            profileCached = v;
+            Cfg.Set(K("HpProfile"), v); Cfg.Save();
+            Osd.Show("Охлаждение: " + ProfileName(v));
+            bool ok = true;
+            Background(() => { ok = HpWmi.SetThermalProfile(v); }, () => { if (!ok) Osd.Show("BIOS не принял профиль охлаждения"); });
+        }
         int appliedStep = -1;   // что уже отправлено в BIOS (меняется только в фоновом потоке)
 
         void ApplyFan(int step)
@@ -234,6 +256,17 @@ namespace TrayKit
         public override void Flyout(FPage p)
         {
             if (!HpWmi.Available) return;
+            if (hpProfile == true)
+            {
+                // Обычный HP (Pavilion и др.): режимов OMEN и ручных оборотов нет, есть профиль охлаждения.
+                // «Производительность» поднимает обороты вентиляторов и лимиты мощности.
+                int pc = profileCached;
+                p.Tile("\uE7AD", "Охлаждение", ProfileName(pc), pc == 0, () => SetProfile(profileCached == 0 ? 1 : 0), pg =>
+                {
+                    for (int i = 0; i < ProfileIds.Length; i++) { int v = ProfileIds[i]; pg.Item(ProfileNames[i], () => SetProfile(v), profileCached == v); }
+                });
+                return;
+            }
             if (p.Fresh) ReadRpm();
             string cur = S("Mode", "");
             int ci = Array.IndexOf(ModeIds, cur);
