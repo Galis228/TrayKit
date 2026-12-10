@@ -168,12 +168,20 @@ namespace TrayKit
 
         int Level(int step) { return 20 + (FanTop - 2 - 20) * (step - 1) / (FanSteps - 2); }
 
+        // «Обороты выше заводского предела» (экспериментально, включается в настройках).
+        // Верх ползунка до «Макс» — предел, который BIOS реально выставил при проверке, у каждого вентилятора свой.
+        bool HighFan { get { return B("HighFan", false); } }
+        int TopCpu { get { return I("FanTopCpu", 55, 30, 90); } }
+        int TopGpu { get { return I("FanTopGpu", 57, 30, 90); } }
+        int LevelCpu(int step) { return HighFan ? 20 + (TopCpu - 20) * (step - 1) / (FanSteps - 2) : Level(step); }
+        int LevelGpu(int step) { return HighFan ? 20 + (TopGpu - 20) * (step - 1) / (FanSteps - 2) : Level(step); }
+
         string FanText(int step)
         {
             if (step <= 0) return "Авто";
             if (step >= FanSteps) return "Макс";
             if (ecFans) return Duty(step) + " %";
-            return Level(step) * 100 + " об/мин";
+            return Math.Max(LevelCpu(step), LevelGpu(step)) * 100 + " об/мин";
         }
 
         int pendingStep = -1;
@@ -291,7 +299,7 @@ namespace TrayKit
             {
                 // Повторное подтверждение — только сам уровень. «Выключить максимум» здесь нельзя:
                 // BIOS на мгновение возвращается к своей кривой, и вентиляторы останавливаются.
-                if (step > 0) { int l = Level(step); rc = HpWmi.SetFanLevel(l, l); }
+                if (step > 0) rc = HpWmi.SetFanLevel(LevelCpu(step), LevelGpu(step));
             }
             else
             {
@@ -299,7 +307,7 @@ namespace TrayKit
                 rc = HpWmi.SetMaxFan(false);
                 // «Авто»: перестаём повторять уровень — BIOS сам возвращает свою кривую через ~2 мин.
                 if (step <= 0) HpWmi.SetFanMode(Code(S("Mode", "default")));
-                else { int l = Level(step); rc = HpWmi.SetFanLevel(l, l); }
+                else rc = HpWmi.SetFanLevel(LevelCpu(step), LevelGpu(step));
             }
             appliedStep = step;
             fanError = rc == 0 ? null : "BIOS не принял команду вентиляторов (код " + rc + ")";
@@ -381,6 +389,43 @@ namespace TrayKit
 
         bool fanTesting;
 
+        // Просим у BIOS заведомо больше возможного и смотрим, сколько он реально выставил.
+        void Calibrate()
+        {
+            if (fanTesting || !HpWmi.Available) return;
+            fanTesting = true;
+            Osd.Show("Определяю предел оборотов: вентиляторы ненадолго выйдут на максимум");
+            int[] got = null; int rc = -1;
+            Background(() =>
+            {
+                foreach (int ask in new[] { 80, 64 })
+                {
+                    rc = HpWmi.SetFanLevel(ask, ask);
+                    if (rc == 0) break;
+                }
+                if (rc != 0) return;
+                System.Threading.Thread.Sleep(8000);
+                var lv = HpWmi.Get(HpWmi.CmdDefault, 0x2D);
+                if (lv != null) got = new[] { (int)lv[0], (int)lv[1] };
+            }, () =>
+            {
+                fanTesting = false;
+                appliedStep = -1;
+                WantFan(FanStep);   // вернуть выбранное на ползунке (для «Авто» BIOS заберёт управление сам)
+                if (rc != 0 || got == null || got[0] < 30 || got[1] < 30)
+                {
+                    MessageBox.Show("BIOS не сообщил предел оборотов (код " + rc + "). Настройка не изменилась.", "TrayKit — охлаждение");
+                    return;
+                }
+                Cfg.Set(K("FanTopCpu"), got[0]); Cfg.Set(K("FanTopGpu"), got[1]); Cfg.Save();
+                bool higher = got[0] > 55 || got[1] > 57;
+                MessageBox.Show("BIOS выставил: CPU " + got[0] * 100 + ", GPU " + got[1] * 100 + " об/мин.\n\n" +
+                    (higher ? "Это выше заводского предела. Включите «Разрешить обороты выше заводского предела», чтобы ползунок доходил до этих значений."
+                            : "Выше заводского предела BIOS не пускает — это и есть максимум вентиляторов. С настройкой ползунок просто дойдёт до самого предела."),
+                    "TrayKit — охлаждение");
+            });
+        }
+
         // Во время теста слушайте вентиляторы: отчёт покажет, после какого шага BIOS изменил обороты.
         void RunFanTest()
         {
@@ -425,6 +470,18 @@ namespace TrayKit
             p.Note("Если режим не переключается — смените версию профиля. OMEN Gaming Hub может перезаписывать режим: лучше не держать их запущенными одновременно.");
             p.Button("Проверить HP WMI (диагностика)", () => KeyboardModule.ShowDiag());
             p.Button("Тест вентиляторов (~30 с)", () => RunFanTest());
+            if (levels != false && !ecFans)
+            {
+                p.Header("Обороты выше заводского предела");
+                p.Note("Экспериментально. Без этой настройки ползунок до «Макс» доходит примерно до " + (FanTop - 2) * 100 + " об/мин. " +
+                    "С ней верх ползунка — предел, который BIOS реально выставит вашим вентиляторам (у CPU и GPU он свой).\n" +
+                    "Внимание: вентиляторы будут работать на пределе — сильнее шум, быстрее износ подшипников. " +
+                    "Не держите их на максимуме постоянно. Физически раскрутить вентилятор выше его возможностей нельзя: " +
+                    "если BIOS не пускает выше заводских оборотов, проверка это покажет и ничего не изменится.");
+                p.Bool(K("HighFan"), "Разрешить обороты выше заводского предела", false,
+                    "Сейчас верх ползунка: CPU " + TopCpu * 100 + ", GPU " + TopGpu * 100 + " об/мин");
+                p.Button("Определить предел оборотов (~15 с)", () => Calibrate());
+            }
         }
     }
 }
