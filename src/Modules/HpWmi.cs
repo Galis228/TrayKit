@@ -167,9 +167,12 @@ namespace TrayKit
             return rc;
         }
 
-        // Обороты вентиляторов, об/мин. Пробуем два известных способа.
+        // Обороты вентиляторов, об/мин. На OMEN 16 честно отвечает только 0x2D (уровни в сотнях об/мин,
+        // ответ 128 байт); 0x11 возвращает нули. 0x11 пробуем лишь если 0x2D не поддерживается.
         public static int[] FanRpm()
         {
+            var lv = Get(CmdDefault, 0x2D);
+            if (lv != null) return new[] { lv[0] * 100, lv[1] * 100 };
             var r = new List<int>();
             for (byte fan = 0; fan < 2; fan++)
             {
@@ -177,11 +180,7 @@ namespace TrayKit
                 if (d == null) break;
                 r.Add((d[2] << 8) | d[3]);
             }
-            if (r.Count == 2 && (r[0] > 0 || r[1] > 0) && r[0] < 10000 && r[1] < 10000) return r.ToArray();
-
-            var lv = Get(CmdDefault, 0x2D);
-            if (lv != null) return new[] { lv[0] * 100, lv[1] * 100 };
-            return null;
+            return r.Count == 2 && r[0] < 10000 && r[1] < 10000 ? r.ToArray() : null;
         }
 
         // Тест вентиляторов: пробует разные форматы команд и после каждой перечитывает показания.
