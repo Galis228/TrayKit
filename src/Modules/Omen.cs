@@ -25,7 +25,14 @@ namespace TrayKit
             if (!HpWmi.Available) return;
             lastAc = Native.OnAc;
             if (B("ApplyOnStart", true)) ApplyForPower(lastAc, true);
-            if (FanStep > 0 && !fanWorking) WantFan(FanStep);   // если режим не менялся (SetMode сам ставит обороты)
+            if (FanStep > 0 && !fanWorking) WantFan(FanStep);
+            if (levels == null)
+                Background(() => { levels = HpWmi.FanLevelsSupported(); }, () =>
+                {
+                    // Фиксированные обороты, выбранные раньше, на таком BIOS не работают — возвращаем «Авто».
+                    int fs = FanStep;
+                    if (levels == false && fs > 0 && fs < FanSteps) { Cfg.Set(K("Fan"), 0); Cfg.Save(); }
+                });   // если режим не менялся (SetMode сам ставит обороты)
         }
 
         int Version
@@ -85,7 +92,7 @@ namespace TrayKit
             // BIOS со временем забирает управление обратно — фиксированные обороты подтверждаем каждые 10 с.
             int fs = FanStep;
             // Уровень BIOS держит ~2 мин после последней команды — подтверждаем раз в 30 с.
-            if (fs > 0 && fs < FanSteps && !fanWorking && !fanTesting && (DateTime.Now - fanApplied).TotalSeconds >= 30) WantFan(fs);
+            if (fs > 0 && fs < FanSteps && levels != false && !fanWorking && !fanTesting && (DateTime.Now - fanApplied).TotalSeconds >= 30) WantFan(fs);
             if (!B("ShowIcon", false)) { icon.Visible = false; return; }
             if (sec % I("IntervalSec", 3, 1, 60) != 0) return;
             ReadRpm(UpdateIcon);
@@ -182,6 +189,7 @@ namespace TrayKit
 
         string fanError, shownError;
 
+        bool? levels;           // поддерживает ли BIOS ручные обороты (null — ещё не проверили)
         int appliedStep = -1;   // что уже отправлено в BIOS (меняется только в фоновом потоке)
 
         void ApplyFan(int step)
@@ -234,6 +242,13 @@ namespace TrayKit
                 var r = rpmCached;
                 if (r != null) { pg.Header("Вентиляторы сейчас"); pg.Info("CPU " + r[0] + " · GPU " + r[1] + " об/мин", ""); }
             });
+            if (levels == false)
+            {
+                // BIOS без ручных оборотов (Pavilion и др.): только переключатель максимума.
+                bool mx = FanStep >= FanSteps;
+                p.Tile("\uE7AD", "Макс. обороты", mx ? "Вкл" : "Выкл", mx, () => SetFan(FanStep >= FanSteps ? 0 : FanSteps));
+                return;
+            }
             string label = "Вентиляторы" + (rpmCached != null ? " · сейчас " + Math.Max(rpmCached[0], rpmCached[1]) + " об/мин" : "");
             var sl = p.Slider("", label, 0, FanSteps, FanStep, SetFan);
             sl.Format = FanText;
