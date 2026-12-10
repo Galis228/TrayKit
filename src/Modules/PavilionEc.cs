@@ -196,26 +196,6 @@ namespace TrayKit
             }, false, true);
         }
 
-        // Проверка «больше 100 %»: записать в регистры скорости значение выше 100 (только из теста в настройках).
-        // 0xFF не пишем никогда: это «отдать EC».
-        public static bool SetDutyRaw(int value)
-        {
-            byte d = (byte)Math.Max(0, Math.Min(0xFE, value));
-            return Guard(() =>
-            {
-                WriteLocked(RegMode, ModeManual);
-                WriteLocked(RegCpuDuty, d);
-                WriteLocked(RegGpuDuty, d);
-                return true;
-            }, false, true);
-        }
-
-        // Мощность, которую EC реально применил (0x2E/0x2F), %.
-        public static int[] AppliedDuty()
-        {
-            return Guard<int[]>(() => new[] { ReadLocked(0x2E), ReadLocked(0x2F) }, null, false);
-        }
-
         public static bool IsManual() { return Guard(() => ReadLocked(RegMode) == ModeManual, false, false); }
 
         // Обороты CPU и GPU, об/мин; null — не удалось прочитать или значения неправдоподобны.
