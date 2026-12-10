@@ -113,7 +113,7 @@ namespace TrayKit
             if (ecFans)
             {
                 // EC: каждые 3 с проверяем температуру (защита от перегрева при низкой ручной скорости).
-                if (fs > 0 && !fanWorking && (DateTime.Now - fanApplied).TotalSeconds >= 5) WantFan(fs);
+                if (fs > 0 && !fanWorking && !fanTesting && (DateTime.Now - fanApplied).TotalSeconds >= 5) WantFan(fs);
             }
             else if (fs > 0 && (fs >= FanSteps || levels != false) && !fanWorking && !fanTesting && (DateTime.Now - fanApplied).TotalSeconds >= 30) WantFan(fs);
             if (!B("ShowIcon", false)) { icon.Visible = false; return; }
@@ -389,6 +389,47 @@ namespace TrayKit
 
         bool fanTesting;
 
+        // Pavilion: сравнить 100 % и 150 % по оборотам и мощности, которую применил EC.
+        void TryOverDuty()
+        {
+            if (fanTesting || !ecFans) return;
+            fanTesting = true;
+            Osd.Show("Проверка 150 %: вентиляторы выйдут на максимум");
+            var sb = new System.Text.StringBuilder();
+            Background(() =>
+            {
+                Func<int, bool> watch = secs =>
+                {
+                    for (int i = 0; i < secs; i++)
+                    {
+                        System.Threading.Thread.Sleep(1000);
+                        if (PavilionEc.CpuTemp() >= 90) { PavilionEc.SetDuty(100); sb.AppendLine("Перегрев — поставил 100 %, проверка прервана"); return false; }
+                    }
+                    return true;
+                };
+                Action<string> read = title =>
+                {
+                    var r = PavilionEc.Rpm(); var a = PavilionEc.AppliedDuty();
+                    sb.AppendLine(title + ": обороты " + (r == null ? "?" : "CPU " + r[0] + ", GPU " + r[1]) +
+                        " · EC применил " + (a == null ? "?" : "CPU " + a[0] + " %, GPU " + a[1] + " %"));
+                };
+                PavilionEc.SetDuty(100);
+                if (!watch(8)) return;
+                read("100 %");
+                PavilionEc.SetDutyRaw(150);
+                if (!watch(8)) return;
+                read("150 %");
+            }, () =>
+            {
+                fanTesting = false;
+                appliedStep = -1; ecDuty = -1;
+                if (FanStep > 0) WantFan(FanStep); else { PavilionEc.Auto(); appliedStep = 0; }
+                string report = sb.ToString();
+                try { Clipboard.SetText(report); } catch { }
+                MessageBox.Show(report + "\nЕсли при 150 % обороты не выше, чем при 100 %, — это предел вентиляторов.\nОтчёт скопирован в буфер обмена.", "TrayKit — проверка 150 %");
+            });
+        }
+
         // Просим у BIOS заведомо больше возможного и смотрим, сколько он реально выставил.
         void Calibrate()
         {
@@ -456,6 +497,16 @@ namespace TrayKit
                     "в панели — ползунок от «Авто» до «Макс» в процентах. При 90 °C на процессоре TrayKit сам ставит 100 %, при выходе из программы возвращает «Авто». " +
                     "Карта регистров проверена на BIOS F.35 (проект paveconel). Не запускайте одновременно NBFC, paveconel и другие программы управления вентиляторами.");
             else if (PavilionEc.Error != null && PavilionEc.IsSupportedModel()) p.Note(PavilionEc.Error);
+            if (ecFans)
+            {
+                p.Header("Эксперимент: больше 100 %");
+                p.Note("100 % — это полное напряжение на вентиляторе всё время, физически больше дать нельзя. " +
+                    "Проверка запишет в контроллер 150 % и покажет, что он сделает: скорее всего, обрежет до 100 % " +
+                    "или поймёт значение неправильно (вентиляторы замедлятся или ненадолго встанут). Вентилятор этим не повредить: " +
+                    "напряжение выше обычного он не получит. Проверка идёт ~20 с, при 90 °C на процессоре сразу ставится 100 %, " +
+                    "в конце возвращается выбранная на ползунке скорость.");
+                p.Button("Проверить 150 % (~20 с)", () => TryOverDuty());
+            }
             var vals = new[] { "keep", "default", "performance", "cool" };
             var names = new[] { "Не менять", ModeNames[0], ModeNames[1], ModeNames[2] };
             p.Choice(K("ModeAc"), "Режим от сети", vals, names, "keep");
