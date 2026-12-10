@@ -82,7 +82,7 @@ namespace TrayKit
             // BIOS со временем забирает управление обратно — фиксированные обороты подтверждаем каждые 10 с.
             int fs = FanStep;
             // Уровень BIOS держит ~2 мин после последней команды — повторяем каждые 15 с.
-            if (fs > 0 && fs < FanSteps && !fanWorking && (DateTime.Now - fanApplied).TotalSeconds >= 15) WantFan(fs);
+            if (fs > 0 && fs < FanSteps && !fanWorking && !fanTesting && (DateTime.Now - fanApplied).TotalSeconds >= 15) WantFan(fs);
             if (!B("ShowIcon", false)) { icon.Visible = false; return; }
             if (sec % I("IntervalSec", 3, 1, 60) != 0) return;
             ReadRpm(UpdateIcon);
@@ -227,6 +227,25 @@ namespace TrayKit
             sl.Format = FanText;
         }
 
+        bool fanTesting;
+
+        // Во время теста слушайте вентиляторы: отчёт покажет, после какого шага BIOS изменил обороты.
+        void RunFanTest()
+        {
+            if (fanTesting) return;
+            fanTesting = true;
+            Osd.Show("Тест вентиляторов: слушайте, когда они изменят обороты");
+            string report = null;
+            var ui = System.Threading.SynchronizationContext.Current;
+            Background(() => report = HpWmi.FanTest(t => { if (ui != null) ui.Post(_ => Osd.Show(t), null); }), () =>
+            {
+                fanTesting = false;
+                if (FanStep > 0) WantFan(FanStep);   // вернуть выбранную на ползунке скорость
+                try { Clipboard.SetText(report ?? ""); } catch { }
+                MessageBox.Show((report ?? "") + "\nОтчёт скопирован в буфер обмена. Напишите также, на каком шаге (A, B, C, D) вентиляторы зашумели.", "TrayKit — тест вентиляторов");
+            });
+        }
+
         public override void Settings(Page p)
         {
             if (!HpWmi.Available)
@@ -247,6 +266,7 @@ namespace TrayKit
                 new[] { "Авто (BIOS сообщает: " + (v < 0 ? "?" : "v" + v) + ")", "v0 (старые модели)", "v1 (OMEN 16 и новее)" }, "auto");
             p.Note("Если режим не переключается — смените версию профиля. OMEN Gaming Hub может перезаписывать режим: лучше не держать их запущенными одновременно.");
             p.Button("Проверить HP WMI (диагностика)", () => KeyboardModule.ShowDiag());
+            p.Button("Тест вентиляторов (~30 с)", () => RunFanTest());
         }
     }
 }

@@ -184,6 +184,57 @@ namespace TrayKit
             return null;
         }
 
+        // Тест вентиляторов: пробует разные форматы команд и после каждой перечитывает показания.
+        // Нужен, чтобы понять, какой вариант понимает конкретный BIOS. Идёт ~30 с, вызывать в фоне.
+        public static string FanTest(Action<string> progress)
+        {
+            var sb = new StringBuilder();
+            Func<uint, byte[], int, string> q = (type, inp, outSize) =>
+            {
+                byte[] o;
+                int rc = Call(CmdDefault, type, inp, outSize, out o);
+                return "rc=" + rc + " " + BitConverter.ToString(o, 0, Math.Min(o.Length, 8));
+            };
+            Action<string> read = title =>
+            {
+                sb.AppendLine("== " + title);
+                sb.AppendLine("  0x2D out4   " + q(0x2D, new byte[4], 4));
+                sb.AppendLine("  0x2D out128 " + q(0x2D, new byte[4], 128));
+                sb.AppendLine("  0x11 fan0 in1 " + q(0x11, new byte[] { 0 }, 4));
+                sb.AppendLine("  0x11 fan1 in1 " + q(0x11, new byte[] { 1 }, 4));
+                sb.AppendLine("  0x11 fan0 in4 " + q(0x11, new byte[] { 0, 0, 0, 0 }, 4));
+                sb.AppendLine("  0x26 out4   " + q(0x26, new byte[4], 4));
+            };
+            Action<string, Action> step = (title, act) =>
+            {
+                if (progress != null) progress(title);
+                try { act(); } catch (Exception ex) { sb.AppendLine("  ошибка: " + ex.Message); }
+                System.Threading.Thread.Sleep(5000);
+                read(title);
+            };
+            read("Исходное состояние");
+            step("A: 0x10 + 0x2E 40/40 (2 байта, Int0)", () =>
+            {
+                sb.AppendLine("  0x10: " + q(0x10, new byte[] { 0 }, 4));
+                sb.AppendLine("  0x2E: " + q(0x2E, new byte[] { 40, 40 }, 0));
+            });
+            step("B: 0x10 + 0x2E 50/50 (4 байта, Int4)", () =>
+            {
+                sb.AppendLine("  0x10: " + q(0x10, new byte[] { 0 }, 4));
+                sb.AppendLine("  0x2E: " + q(0x2E, new byte[] { 50, 50, 0, 0 }, 4));
+            });
+            step("C: 0x10 + 0x2E 30/30 (128 байт, Int128)", () =>
+            {
+                var big = new byte[128]; big[0] = 30; big[1] = 30;
+                sb.AppendLine("  0x10: " + q(0x10, new byte[] { 0 }, 128));
+                sb.AppendLine("  0x2E: " + q(0x2E, big, 128));
+            });
+            step("D: макс. обороты (0x27 = 1)", () => sb.AppendLine("  0x27: " + q(0x27, new byte[] { 1, 0, 0, 0 }, 0)));
+            if (progress != null) progress("Возвращаю обычный режим");
+            sb.AppendLine("Возврат: 0x27=0 " + q(0x27, new byte[] { 0, 0, 0, 0 }, 0));
+            return sb.ToString();
+        }
+
         // Отчёт для отладки: что отвечает BIOS на каждую команду.
         public static string Diagnose()
         {
