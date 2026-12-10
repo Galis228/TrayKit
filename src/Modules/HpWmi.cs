@@ -146,7 +146,19 @@ namespace TrayKit
         }
 
         // Фиксированные обороты: уровень в сотнях об/мин для CPU и GPU (как в OmenMon, команда 0x2E).
-        public static bool SetFanLevel(int cpu, int gpu) { return Set(CmdDefault, 0x2E, new byte[] { (byte)cpu, (byte)gpu, 0, 0 }); }
+        // Возвращает код BIOS (0 — принято). Если короткий вызов не принят, пробуем как KeyLight — через hpqBIOSInt128.
+        public static int SetFanLevel(int cpu, int gpu) { return SetRc(CmdDefault, 0x2E, new byte[] { (byte)cpu, (byte)gpu, 0, 0 }); }
+
+        public static int SetMaxFan(bool on) { return SetRc(CmdDefault, 0x27, new byte[] { on ? (byte)1 : (byte)0, 0, 0, 0 }); }
+
+        public static int SetRc(uint command, uint type, byte[] input)
+        {
+            byte[] o;
+            int rc = Call(command, type, input, 0, out o);
+            if (rc != 0) rc = Call(command, type, input, 128, out o);
+            if (rc != 0) Log.Write("HP WMI 0x" + command.ToString("X") + "/0x" + type.ToString("X2") + ": код " + rc);
+            return rc;
+        }
 
         // Обороты вентиляторов, об/мин. Пробуем два известных способа.
         public static int[] FanRpm()

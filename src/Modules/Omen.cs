@@ -166,16 +166,30 @@ namespace TrayKit
                 fanWorking = false;
                 fanApplied = DateTime.Now;
                 Cfg.Save();
+                if (fanError != null && fanError != shownError) Osd.Show(fanError);   // без повторов каждые 10 с
+                shownError = fanError;
+                // Обороты меняются не сразу — обновляем показания через пару секунд.
+                var t = new Timer { Interval = 2500 };
+                t.Tick += (o, e) => { t.Stop(); t.Dispose(); ReadRpm(); };
+                t.Start();
                 if (pendingStep != -1) WantFan(pendingStep);
             });
         }
 
+        string fanError, shownError;
+
         void ApplyFan(int step)
         {
-            if (step >= FanSteps) { HpWmi.MaxFan = true; return; }
-            if (HpWmi.MaxFan != false) HpWmi.MaxFan = false;
-            if (step <= 0) HpWmi.SetFanMode(Code(S("Mode", "default")));   // вернуть управление BIOS
-            else { int l = Level(step); HpWmi.SetFanLevel(l, l); }
+            int rc;
+            if (step >= FanSteps) rc = HpWmi.SetMaxFan(true);
+            else
+            {
+                // Максимум выключаем всегда: BIOS не на всех моделях честно сообщает, включён ли он.
+                rc = HpWmi.SetMaxFan(false);
+                if (step <= 0) HpWmi.SetFanMode(Code(S("Mode", "default")));   // вернуть управление BIOS
+                else { int l = Level(step); rc = HpWmi.SetFanLevel(l, l); }
+            }
+            fanError = rc == 0 ? null : "BIOS не принял команду вентиляторов (код " + rc + ")";
         }
 
         void ReadRpm(Action done = null)
