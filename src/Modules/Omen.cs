@@ -9,7 +9,7 @@ namespace TrayKit
     {
         public override string Id { get { return "Omen"; } }
         public override string Title { get { return "Вентиляторы OMEN"; } }
-        public override string Description { get { return "Режим производительности (как в OMEN Gaming Hub), максимальные обороты вентиляторов и их скорость в трее. Только для HP OMEN/Victus."; } }
+        public override string Description { get { return "Режим производительности (как в OMEN Gaming Hub), скорость вентиляторов ползунком (авто, фиксированные обороты, максимум) и обороты в трее. Только для HP OMEN/Victus."; } }
 
         readonly TrayIcon icon;
         int version = -2;

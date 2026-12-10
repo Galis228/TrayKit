@@ -9,7 +9,7 @@ namespace TrayKit
     {
         public override string Id { get { return "Keyboard"; } }
         public override string Title { get { return "Подсветка клавиатуры"; } }
-        public override string Description { get { return "Для ноутбуков HP OMEN/Victus (через BIOS, как OMEN Gaming Hub). Включение, выключение, цвета 4 зон, автоотключение при бездействии."; } }
+        public override string Description { get { return "Для ноутбуков HP OMEN/Victus (через BIOS, как OMEN Gaming Hub). Включение и выключение, цвета 4 зон на схеме клавиатуры, автоотключение при бездействии и на батарее."; } }
 
         bool autoOff;          // подсветку выключили мы из-за бездействия
         bool idleChecked;
