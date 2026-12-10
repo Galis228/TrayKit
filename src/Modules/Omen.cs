@@ -113,7 +113,7 @@ namespace TrayKit
             if (ecFans)
             {
                 // EC: каждые 3 с проверяем температуру (защита от перегрева при низкой ручной скорости).
-                if (fs > 0 && !fanWorking && (DateTime.Now - fanApplied).TotalSeconds >= 3) WantFan(fs);
+                if (fs > 0 && !fanWorking && (DateTime.Now - fanApplied).TotalSeconds >= 5) WantFan(fs);
             }
             else if (fs > 0 && (fs >= FanSteps || levels != false) && !fanWorking && !fanTesting && (DateTime.Now - fanApplied).TotalSeconds >= 30) WantFan(fs);
             if (!B("ShowIcon", false)) { icon.Visible = false; return; }
@@ -184,6 +184,7 @@ namespace TrayKit
         {
             Cfg.Set(K("Fan"), step); Cfg.Set(K("MaxFanOn"), step >= FanSteps);
             fanDirty = true;
+            userChange = true;
             WantFan(step);
         }
 
@@ -209,16 +210,21 @@ namespace TrayKit
                 }
                 if (fanError != null && fanError != shownError) Osd.Show(fanError);   // без повторов каждые 10 с
                 shownError = fanError;
-                // Обороты меняются не сразу — обновляем показания через пару секунд.
-                var t = new Timer { Interval = 2500 };
-                t.Tick += (o, e) => { t.Stop(); t.Dispose(); ReadRpm(); };
-                t.Start();
+                // Обороты меняются не сразу — обновляем показания через пару секунд
+                // (только после действия пользователя: периодическое подтверждение EC не опрашивает лишний раз).
+                if (userChange)
+                {
+                    userChange = false;
+                    var t = new Timer { Interval = 2500 };
+                    t.Tick += (o, e) => { t.Stop(); t.Dispose(); ReadRpm(); };
+                    t.Start();
+                }
                 if (pendingStep != -1) WantFan(pendingStep);
             });
         }
 
         string fanError, shownError;
-        bool fanDirty;
+        bool fanDirty, userChange;
 
         // ---------------------------------------------- Pavilion 15-ec1: вентиляторы через EC
         bool ecFans;            // управляем напрямую через контроллер
@@ -332,7 +338,18 @@ namespace TrayKit
             {
                 // Pavilion 15-ec1: скорость в процентах через EC.
                 if (p.Fresh) ReadRpm();
-                if (PavilionEc.Faulted) { p.Tile("\uE7AD", "Вентиляторы", "ошибка EC", false, null, pg => pg.Info(PavilionEc.Error ?? "")); return; }
+                if (PavilionEc.Faulted)
+                {
+                    p.Tile("\uE7AD", "Вентиляторы", "ошибка EC", false, null, pg =>
+                    {
+                        pg.Info("Контроллер не ответил, управление остановлено", "\uE7BA");
+                        pg.Item("Повторить", () =>
+                        {
+                            Background(() => PavilionEc.Reset(), () => { appliedStep = -1; ecDuty = -1; if (FanStep > 0) WantFan(FanStep); });
+                        }, false, "\uE72C");
+                    });
+                    return;
+                }
                 string lb = "Вентиляторы" + (rpmCached != null ? " · сейчас " + Math.Max(rpmCached[0], rpmCached[1]) + " об/мин" : "") + (ecHot ? " · перегрев" : "");
                 var es = p.Slider("\uE7AD", lb, 0, FanSteps, FanStep, SetFan);
                 es.Format = FanText;

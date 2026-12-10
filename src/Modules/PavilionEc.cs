@@ -24,7 +24,8 @@ namespace TrayKit
 
         static readonly object gate = new object();
         static LpcAcpiEc ec;
-        static bool faulted;   // сбой обмена с EC: дальше ничего не пишем до перезапуска программы
+        static bool faulted;   // запись в EC не удалась даже после повторов: дальше не трогаем EC, пока не нажмут «Повторить»
+        static int readFails;  // подряд неудачных чтений
 
         public static string Model, Bios, Error;
 
@@ -79,7 +80,8 @@ namespace TrayKit
         // ---------------------------------------------- обмен с EC (стандартный ACPI EC)
         static void Wait(byte mask, bool set)
         {
-            var until = DateTime.UtcNow.AddMilliseconds(100);
+            // Windows (ACPI) тоже работает с EC через эти порты — даём ему время закончить.
+            var until = DateTime.UtcNow.AddMilliseconds(300);
             while (true)
             {
                 bool on = (ec.ReadPort(Cmd) & mask) != 0;
@@ -88,9 +90,33 @@ namespace TrayKit
             }
         }
 
-        static int ReadLocked(byte reg)
+        // Байт, оставшийся в выходном буфере от чужого обмена (ACPI), иначе прочитаем его вместо своего.
+        static void Drain()
+        {
+            for (int i = 0; i < 4 && (ec.ReadPort(Cmd) & Obf) != 0; i++) ec.ReadPort(Data);
+        }
+
+        // Контроллер бывает занят Windows — повторяем транзакцию целиком, с паузой.
+        static T Retry<T>(Func<T> f)
+        {
+            for (int attempt = 0; ; attempt++)
+            {
+                try { return f(); }
+                catch (TimeoutException)
+                {
+                    if (attempt >= 4) throw;
+                    System.Threading.Thread.Sleep(10 + attempt * 20);
+                    try { Drain(); } catch { }
+                }
+            }
+        }
+
+        static int ReadLocked(byte reg) { return Retry(() => ReadOnce(reg)); }
+
+        static int ReadOnce(byte reg)
         {
             Wait(Ibf, false);
+            Drain();
             ec.WritePort(Cmd, RdEc);
             Wait(Ibf, false);
             ec.WritePort(Data, reg);
@@ -101,6 +127,11 @@ namespace TrayKit
         static void WriteLocked(byte reg, byte value)
         {
             if (reg != RegMode && reg != RegCpuDuty && reg != RegGpuDuty) throw new ArgumentException("запись в регистр EC 0x" + reg.ToString("X2") + " запрещена");
+            Retry(() => { WriteOnce(reg, value); return true; });
+        }
+
+        static void WriteOnce(byte reg, byte value)
+        {
             Wait(Ibf, false);
             ec.WritePort(Cmd, WrEc);
             Wait(Ibf, false);
@@ -109,24 +140,35 @@ namespace TrayKit
             ec.WritePort(Data, value);
         }
 
-        // Любая ошибка обмена — больше не трогаем EC: недописанную команду безопасно не исправить.
-        static T Guard<T>(Func<T> f, T fail)
+        // Ошибка чтения не опасна — просто нет данных (EC отключаем только после 10 подряд).
+        // Ошибка записи после всех повторов — больше не пишем: недописанную команду вслепую не исправить.
+        static T Guard<T>(Func<T> f, T fail, bool write)
         {
             lock (gate)
             {
                 if (faulted || ec == null) return fail;
-                try { return f(); }
+                try { T r = f(); readFails = 0; return r; }
                 catch (Exception ex)
                 {
-                    faulted = true;
-                    Error = "Сбой обмена с контроллером: " + ex.Message + ". Управление вентиляторами отключено до перезапуска TrayKit.";
                     Log.Write("PavilionEc", ex);
+                    if (write || ++readFails >= 10)
+                    {
+                        faulted = true;
+                        Error = "Контроллер не ответил (" + ex.Message + "). Управление вентиляторами остановлено.";
+                    }
                     return fail;
                 }
             }
         }
 
         public static bool Faulted { get { return faulted; } }
+
+        // «Повторить» после сбоя: переоткрыть EC с нуля.
+        public static bool Reset()
+        {
+            lock (gate) { faulted = false; readFails = 0; Error = null; CloseLocked(); }
+            return Open();
+        }
 
         // ---------------------------------------------- вентиляторы
         // Ручная скорость в процентах для обоих вентиляторов.
@@ -139,7 +181,7 @@ namespace TrayKit
                 WriteLocked(RegCpuDuty, d);
                 WriteLocked(RegGpuDuty, d);
                 return true;
-            }, false);
+            }, false, true);
         }
 
         // Вернуть вентиляторы под управление EC.
@@ -151,10 +193,10 @@ namespace TrayKit
                 WriteLocked(RegGpuDuty, DutyAuto);
                 WriteLocked(RegMode, ModeAuto);
                 return true;
-            }, false);
+            }, false, true);
         }
 
-        public static bool IsManual() { return Guard(() => ReadLocked(RegMode) == ModeManual, false); }
+        public static bool IsManual() { return Guard(() => ReadLocked(RegMode) == ModeManual, false, false); }
 
         // Обороты CPU и GPU, об/мин; null — не удалось прочитать или значения неправдоподобны.
         public static int[] Rpm()
@@ -164,13 +206,13 @@ namespace TrayKit
                 int c = ReadLocked(0xB0) | (ReadLocked(0xB1) << 8);
                 int g = ReadLocked(0xB2) | (ReadLocked(0xB3) << 8);
                 return c <= 10000 && g <= 10000 ? new[] { c, g } : null;
-            }, null);
+            }, null, false);
         }
 
         // Температура CPU по данным EC, °C; -1 — нет данных.
         public static int CpuTemp()
         {
-            return Guard(() => { int t = ReadLocked(RegCpuTemp); return t >= 10 && t <= 115 ? t : -1; }, -1);
+            return Guard(() => { int t = ReadLocked(RegCpuTemp); return t >= 10 && t <= 115 ? t : -1; }, -1, false);
         }
     }
 }
