@@ -203,6 +203,16 @@ namespace TrayKit
 
         public static bool SetThermalProfile(int v) { return SetRc(CmdWrite, 0x4C, new byte[] { (byte)v, 0, 0, 0 }) == 0; }
 
+        // Есть ли у BIOS функции OMEN/Victus. На OMEN «системные данные» (0x28) заполнены,
+        // на Pavilion и других обычных HP команда отвечает «принято», но одними нулями.
+        public static bool OmenBios()
+        {
+            var d = Get(CmdDefault, 0x28, new byte[8]);
+            if (d == null) return false;
+            foreach (var b in d) if (b != 0) return true;
+            return false;
+        }
+
         // Умеет ли BIOS ручные обороты. Только чтение: на OMEN/Victus 0x2D отвечает уровнями,
         // на Pavilion и других — кодом ошибки (там работает лишь «макс. обороты»).
         public static bool FanLevelsSupported()

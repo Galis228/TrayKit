@@ -30,6 +30,7 @@ namespace TrayKit
                 Background(() =>
                 {
                     levels = HpWmi.FanLevelsSupported();
+                    omenBios = levels == true || HpWmi.OmenBios();
                     if (levels == false) { profileCached = HpWmi.ThermalProfile(); hpProfile = profileCached >= 0; }
                 }, () =>
                 {
@@ -198,6 +199,7 @@ namespace TrayKit
 
         bool? levels;           // поддерживает ли BIOS ручные обороты (null — ещё не проверили)
         bool? hpProfile;        // обычный HP: вместо режимов OMEN — тепловой профиль (0x4C)
+        bool omenBios;          // есть ли у BIOS функции OMEN (режимы, максимум)
         int profileCached = -1;
 
         static readonly int[] ProfileIds = { 1, 0, 3, 2 };
@@ -256,6 +258,7 @@ namespace TrayKit
         public override void Flyout(FPage p)
         {
             if (!HpWmi.Available) return;
+            if (levels == null) return;   // проверка BIOS ещё идёт (несколько мс после запуска)
             if (hpProfile == true)
             {
                 // Обычный HP (Pavilion и др.): режимов OMEN и ручных оборотов нет, есть профиль охлаждения.
@@ -267,6 +270,8 @@ namespace TrayKit
                 });
                 return;
             }
+            // Ни функций OMEN, ни профилей (например, Pavilion 15-ec): BIOS всё принимает, но ничего не делает.
+            if (!omenBios) return;
             if (p.Fresh) ReadRpm();
             string cur = S("Mode", "");
             int ci = Array.IndexOf(ModeIds, cur);

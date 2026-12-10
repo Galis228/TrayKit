@@ -254,7 +254,9 @@ namespace TrayKit
                 }
                 Gfx.Text(g, "\uE76C", st.GlyphSmall, new Rectangle(ch.X, R.Y, ch.Width - st.P(2), R.Height), fg, Gfx.Center);
             }
-            Gfx.Text(g, Title, st.Normal, new Rectangle(R.X + pad, R.Bottom - st.P(38), textW, st.P(18)), fg, Gfx.Left);
+            // Длинное название (рядом со стрелкой) — мельче, но целиком, без «…».
+            Font tf = TextRenderer.MeasureText(g, Title, st.Normal, new Size(int.MaxValue, int.MaxValue), TextFormatFlags.NoPadding).Width > textW ? st.Small : st.Normal;
+            Gfx.Text(g, Title, tf, new Rectangle(R.X + pad, R.Bottom - st.P(38), textW, st.P(18)), fg, Gfx.Left);
             if (!string.IsNullOrEmpty(Sub))
                 Gfx.Text(g, Sub, st.Small, new Rectangle(R.X + pad, R.Bottom - st.P(21), textW, st.P(16)), sub, Gfx.Left);
         }

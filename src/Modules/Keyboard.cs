@@ -192,6 +192,8 @@ namespace TrayKit
                     blCached = HpWmi.Backlight;
                     if (!colorsProbed) { hasColors = HpWmi.ColorTable() != null; colorsProbed = true; }
                 });
+            // BIOS без подсветки (rc≠0 на чтение, например Pavilion 15-ec) — плитку не показываем.
+            if (colorsProbed && blCached == null) return;
             string sub = blCached == true ? "Вкл" : blCached == false ? "Выкл" : "…";
             p.Tile("", "Подсветка", sub, blCached == true, () => SetBacklight(blCached != true), KbPage);
         }
