@@ -9,7 +9,7 @@ namespace TrayKit
     {
         public override string Id { get { return "Omen"; } }
         public override string Title { get { return "Вентиляторы OMEN"; } }
-        public override string Description { get { return "Режим производительности (как в OMEN Gaming Hub), скорость вентиляторов ползунком (авто, фиксированные обороты, максимум) и обороты в трее. Только для HP OMEN/Victus."; } }
+        public override string Description { get { return "Режим производительности (как в OMEN Gaming Hub), скорость вентиляторов ползунком (авто, фиксированные обороты, максимум) и обороты в трее. HP OMEN/Victus, а также Pavilion Gaming 15-ec1 (через контроллер EC)."; } }
 
         readonly TrayIcon icon;
         int version = -2;
@@ -32,14 +32,24 @@ namespace TrayKit
                     levels = HpWmi.FanLevelsSupported();
                     omenBios = levels == true || HpWmi.OmenBios();
                     if (levels == false) { profileCached = HpWmi.ThermalProfile(); hpProfile = profileCached >= 0; }
+                    // Pavilion 15-ec1: BIOS вентиляторами не управляет — управляем напрямую через EC.
+                    if (!omenBios && hpProfile != true && PavilionEc.IsSupportedModel()) ecFans = PavilionEc.Open();
                 }, () =>
                 {
-                    // Фиксированные обороты, выбранные раньше, на таком BIOS не работают — возвращаем «Авто».
                     int fs = FanStep;
+                    if (ecFans) { if (fs > 0) { appliedStep = -1; WantFan(fs); } return; }
+                    // Фиксированные обороты, выбранные раньше, на таком BIOS не работают — возвращаем «Авто».
                     if (levels == false && fs > 0 && fs < FanSteps) { Cfg.Set(K("Fan"), 0); Cfg.Save(); }
                     // На обычном HP команда максимума принимается, но ничего не делает — не шлём её зря.
                     if (hpProfile == true && fs > 0) { Cfg.Set(K("Fan"), 0); Cfg.Set(K("MaxFanOn"), false); Cfg.Save(); }
                 });   // если режим не менялся (SetMode сам ставит обороты)
+        }
+
+        protected override void Stop()
+        {
+            // Выход из программы или перезапуск модуля: вентиляторы Pavilion отдаём обратно EC,
+            // иначе они остались бы на последней ручной скорости без контроля температуры.
+            if (ecFans) { PavilionEc.Auto(); appliedStep = -1; ecDuty = -1; }
         }
 
         int Version
@@ -100,7 +110,12 @@ namespace TrayKit
             // потом возвращает свою кривую (вентиляторы могут встать) — подтверждаем раз в 30 с.
             int fs = FanStep;
             // Фиксированный уровень — только если BIOS его умеет (на Pavilion и др. есть лишь максимум).
-            if (fs > 0 && (fs >= FanSteps || levels != false) && !fanWorking && !fanTesting && (DateTime.Now - fanApplied).TotalSeconds >= 30) WantFan(fs);
+            if (ecFans)
+            {
+                // EC: каждые 3 с проверяем температуру (защита от перегрева при низкой ручной скорости).
+                if (fs > 0 && !fanWorking && (DateTime.Now - fanApplied).TotalSeconds >= 3) WantFan(fs);
+            }
+            else if (fs > 0 && (fs >= FanSteps || levels != false) && !fanWorking && !fanTesting && (DateTime.Now - fanApplied).TotalSeconds >= 30) WantFan(fs);
             if (!B("ShowIcon", false)) { icon.Visible = false; return; }
             if (sec % I("IntervalSec", 3, 1, 60) != 0) return;
             ReadRpm(UpdateIcon);
@@ -157,6 +172,7 @@ namespace TrayKit
         {
             if (step <= 0) return "Авто";
             if (step >= FanSteps) return "Макс";
+            if (ecFans) return Duty(step) + " %";
             return Level(step) * 100 + " об/мин";
         }
 
@@ -167,6 +183,7 @@ namespace TrayKit
         void SetFan(int step)
         {
             Cfg.Set(K("Fan"), step); Cfg.Set(K("MaxFanOn"), step >= FanSteps);
+            fanDirty = true;
             WantFan(step);
         }
 
@@ -184,7 +201,12 @@ namespace TrayKit
             {
                 fanWorking = false;
                 fanApplied = DateTime.Now;
-                Cfg.Save();
+                if (fanDirty) { fanDirty = false; Cfg.Save(); }
+                if (ecHot != ecHotShown)
+                {
+                    ecHotShown = ecHot;
+                    Osd.Show(ecHot ? "Процессор перегрелся — вентиляторы на 100 %" : "Температура в норме — вернул выбранную скорость");
+                }
                 if (fanError != null && fanError != shownError) Osd.Show(fanError);   // без повторов каждые 10 с
                 shownError = fanError;
                 // Обороты меняются не сразу — обновляем показания через пару секунд.
@@ -196,6 +218,35 @@ namespace TrayKit
         }
 
         string fanError, shownError;
+        bool fanDirty;
+
+        // ---------------------------------------------- Pavilion 15-ec1: вентиляторы через EC
+        bool ecFans;            // управляем напрямую через контроллер
+        bool ecHot, ecHotShown; // перегрев: временно 100 %
+        int ecDuty = -1;        // что записано в EC, %
+        DateTime ecWritten;
+
+        int Duty(int step) { return step >= FanSteps ? 100 : 20 + (step - 1) * 80 / (FanSteps - 1); }
+
+        bool ApplyEc(int step)
+        {
+            if (!Running || App.Exiting) return true;
+            if (step <= 0)
+            {
+                ecHot = false;
+                if (step == appliedStep) return true;
+                ecDuty = -1;
+                return PavilionEc.Auto();
+            }
+            // Ручная скорость без контроля температуры опасна: при 90 °C ставим 100 %, ниже 80 °C — обратно.
+            int t = PavilionEc.CpuTemp();
+            if (t >= 90) ecHot = true;
+            else if (t >= 0 && t < 80) ecHot = false;
+            int d = ecHot ? 100 : Duty(step);
+            if (d == ecDuty && step == appliedStep && (DateTime.Now - ecWritten).TotalSeconds < 30) return true;
+            ecDuty = d; ecWritten = DateTime.Now;
+            return PavilionEc.SetDuty(d);
+        }
 
         bool? levels;           // поддерживает ли BIOS ручные обороты (null — ещё не проверили)
         bool? hpProfile;        // обычный HP: вместо режимов OMEN — тепловой профиль (0x4C)
@@ -219,6 +270,13 @@ namespace TrayKit
 
         void ApplyFan(int step)
         {
+            if (ecFans)
+            {
+                bool ok = ApplyEc(step);
+                appliedStep = step;
+                fanError = ok ? null : (PavilionEc.Error ?? "Контроллер не принял команду вентиляторов");
+                return;
+            }
             int rc = 0;
             bool repeat = step == appliedStep;
             // Максимум подтверждаем тем же «вкл»: выключать его перед повтором нельзя (см. ниже).
@@ -243,10 +301,10 @@ namespace TrayKit
 
         void ReadRpm(Action done = null)
         {
-            Background(() => { rpmCached = HpWmi.FanRpm(); }, () =>
+            Background(() => { rpmCached = ecFans ? PavilionEc.Rpm() : HpWmi.FanRpm(); }, () =>
             {
                 // В режиме «Макс» запоминаем предельные обороты — по ним размечен ползунок.
-                if (FanStep >= FanSteps && rpmCached != null)
+                if (!ecFans && FanStep >= FanSteps && rpmCached != null)
                 {
                     int top = Math.Max(rpmCached[0], rpmCached[1]) / 100;
                     if (top >= 30 && top <= 80 && top != FanTop) { Cfg.Set(K("FanTop"), top); Cfg.Save(); }
@@ -270,7 +328,17 @@ namespace TrayKit
                 });
                 return;
             }
-            // Ни функций OMEN, ни профилей (например, Pavilion 15-ec): BIOS всё принимает, но ничего не делает.
+            if (ecFans)
+            {
+                // Pavilion 15-ec1: скорость в процентах через EC.
+                if (p.Fresh) ReadRpm();
+                if (PavilionEc.Faulted) { p.Tile("\uE7AD", "Вентиляторы", "ошибка EC", false, null, pg => pg.Info(PavilionEc.Error ?? "")); return; }
+                string lb = "Вентиляторы" + (rpmCached != null ? " · сейчас " + Math.Max(rpmCached[0], rpmCached[1]) + " об/мин" : "") + (ecHot ? " · перегрев" : "");
+                var es = p.Slider("\uE7AD", lb, 0, FanSteps, FanStep, SetFan);
+                es.Format = FanText;
+                return;
+            }
+            // Ни функций OMEN, ни профилей, ни карты EC: BIOS всё принимает, но ничего не делает.
             if (!omenBios) return;
             if (p.Fresh) ReadRpm();
             string cur = S("Mode", "");
@@ -321,6 +389,11 @@ namespace TrayKit
                 p.Note("Интерфейс HP WMI не найден: модуль работает только на ноутбуках HP OMEN/Victus.");
                 return;
             }
+            if (ecFans)
+                p.Note("Вентиляторы этого ноутбука (" + PavilionEc.Model + ", BIOS " + PavilionEc.Bios + ") управляются напрямую через контроллер EC: " +
+                    "в панели — ползунок от «Авто» до «Макс» в процентах. При 90 °C на процессоре TrayKit сам ставит 100 %, при выходе из программы возвращает «Авто». " +
+                    "Карта регистров проверена на BIOS F.35 (проект paveconel). Не запускайте одновременно NBFC, paveconel и другие программы управления вентиляторами.");
+            else if (PavilionEc.Error != null && PavilionEc.IsSupportedModel()) p.Note(PavilionEc.Error);
             var vals = new[] { "keep", "default", "performance", "cool" };
             var names = new[] { "Не менять", ModeNames[0], ModeNames[1], ModeNames[2] };
             p.Choice(K("ModeAc"), "Режим от сети", vals, names, "keep");
