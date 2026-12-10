@@ -8,7 +8,7 @@ namespace TrayKit
     class OmenModule : Module
     {
         public override string Id { get { return "Omen"; } }
-        public override string Title { get { return "Вентиляторы OMEN"; } }
+        public override string Title { get { return "Охлаждение"; } }
         public override string Description { get { return "Режим производительности (как в OMEN Gaming Hub), скорость вентиляторов ползунком (авто, фиксированные обороты, максимум) и обороты в трее. HP OMEN/Victus, а также Pavilion Gaming 15-ec1 (через контроллер EC)."; } }
 
         readonly TrayIcon icon;
